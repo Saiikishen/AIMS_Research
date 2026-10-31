@@ -12,7 +12,7 @@ from scipy.signal import welch
 
 
 
-EDF_PATH = r"C:\Users\saiik\Downloads\miriam expt edf\SOORYA_TRIAL2\DEMO~ DEMO_d15db940-f904-4923-9677-0a8dde784a82.edf"
+EDF_PATH = r"C:\Users\saiik\Downloads\Miriam\miriam expt edf\Datasets\dataset #4\samrin_sub43\control base\SUB43~ SAMRIN_1d7e9b35-5d71-47cd-9d06-8b6f17566d76.edf"
 
 # Manually inspected clean windows (seconds from recording start)
 EYES_CLOSED_TMIN = 74
@@ -41,7 +41,7 @@ ALPHA_SEARCH_BAND = (7.0, 13.0)
 CROSS_CHANNEL_TOL_HZ = 0.5
 MIN_COMPATIBLE_CHANNELS = 2
 
-OUTPUT_DIR = r"C:\Users\saiik\Downloads\IAF Data"
+OUTPUT_DIR = r"C:\Users\saiik\Downloads\BeforeControl_EyesClosed_Data"
 
 # ============================================================
 # Pipeline

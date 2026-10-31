@@ -25,7 +25,7 @@ OUTPUT_DIR   = 'data'
 FLASH_COLOR  = '#5b8cff'
 
 # ── EPOCH-BASED RANDOM FREQUENCY CONFIG ──────────────────────────────────────
-TOTAL_FLASH_DURATION_S = 300.0   # 5 minutes of continuous flashing
+TOTAL_FLASH_DURATION_S = 270.0   # 5 minutes of continuous flashing
 EPOCH_DUR_MIN_S        = 10.0    # minimum epoch duration (seconds)
 EPOCH_DUR_MAX_S        = 20.0    # maximum epoch duration (seconds)
 FREQ_MIN_HZ            = 8.0     # minimum flash frequency (Hz, float)

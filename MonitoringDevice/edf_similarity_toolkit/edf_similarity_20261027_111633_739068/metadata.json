@@ -1,0 +1,74 @@
+{
+  "analysis_start_seconds": 0.0,
+  "analysis_stop_seconds": 1193.5,
+  "analysis_duration_seconds": 1193.5,
+  "annotation_count": 15,
+  "notes": [
+    "EDF contains 15 annotations. They are not automatically excluded; select an artifact-free continuous interval with --start/--stop.",
+    "Scores are descriptive, not statistical significance tests or causal evidence.",
+    "No artifact removal or re-referencing is automatic; inspect recordings before interpreting.",
+    "Windowed output omits any incomplete final window. Filters/resampling can affect interval edges.",
+    "Matrices have undefined diagonals. Use amplitude_unit in pairwise CSV for RMSE/MAE units."
+  ],
+  "source_file": "20 mins.edf",
+  "common_sfreq": 512.0,
+  "channels": [
+    {
+      "index": 6,
+      "name": "T3",
+      "original_unit": "uV",
+      "native_sfreq": 512.0,
+      "samples": 611072,
+      "key": "6: T3"
+    },
+    {
+      "index": 25,
+      "name": "T4",
+      "original_unit": "uV",
+      "native_sfreq": 512.0,
+      "samples": 611072,
+      "key": "25: T4"
+    },
+    {
+      "index": 41,
+      "name": "EAR1",
+      "original_unit": "uV",
+      "native_sfreq": 512.0,
+      "samples": 611072,
+      "key": "41: EAR1"
+    },
+    {
+      "index": 42,
+      "name": "EAR 2",
+      "original_unit": "uV",
+      "native_sfreq": 512.0,
+      "samples": 611072,
+      "key": "42: EAR 2"
+    }
+  ],
+  "pair_count": 6,
+  "settings": {
+    "segment_sec": 2,
+    "max_lag_sec": 0.5,
+    "mi_bins": 16,
+    "fmin": 0,
+    "fmax": null
+  },
+  "preprocessing": {
+    "highpass": null,
+    "lowpass": null,
+    "notch": [],
+    "trim_sec": 0
+  },
+  "generated_utc": "2026-10-27T05:46:37.442718+00:00",
+  "versions": {
+    "numpy": "2.2.6",
+    "scipy": "1.14.1",
+    "pyedflib": "0.1.42"
+  },
+  "lag_convention": "Positive lag_seconds: channel_b follows channel_a.",
+  "spectral_range_hz": [
+    0,
+    256.0
+  ]
+}

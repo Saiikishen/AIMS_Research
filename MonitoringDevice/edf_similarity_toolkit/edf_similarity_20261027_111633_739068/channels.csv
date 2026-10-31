@@ -1,0 +1,5 @@
+﻿index,name,original_unit,native_sfreq,samples,key
+6,T3,uV,512.0,611072,6: T3
+25,T4,uV,512.0,611072,25: T4
+41,EAR1,uV,512.0,611072,41: EAR1
+42,EAR 2,uV,512.0,611072,42: EAR 2
