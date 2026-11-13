@@ -34,6 +34,7 @@ carry over into the next script run within the same Spyder kernel.
 import os
 import sys
 
+# pyrefly: ignore[missing-import]
 from psychopy import visual, core, gui
 
 from timing_utils import make_clock, BehaviouralLogger, timestamp_str

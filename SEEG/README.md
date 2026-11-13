@@ -1,4 +1,11 @@
-# sEEG PSD using the IAF script's structure
+# sEEG analysis
+
+For MATLAB trigger-locked high-gamma analysis (80-150 Hz, 500 ms before/after
+each pulse, all named depth electrodes in adjacent bipolar pairs, Excel
+export), run `run_high_gamma_analysis.m`. See [HIGH_GAMMA.md](HIGH_GAMMA.md)
+for configuration, output columns, and validation.
+
+## Python PSD using the IAF script's structure
 
 Edit EDF_PATH, TMIN, and TMAX at the top of psd.py, then run:
 
