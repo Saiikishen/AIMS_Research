@@ -1,0 +1,4 @@
+case,points,Pod,Front joint,Bridge,Rear joint,Rear arm,EEG pad,PPG window,Tip neck,Ear tip,hard_min,EEG_center,PPG_center,crossings,screen,dx,dy,dz,rx,ry,rz
+IHA_03_standard_in_small_pose,47577,0.8976,5.4649,1.2056,2.3132,0.046,0.0449,0.0449,0.7382,-0.8767,0.046,0.2762,0.2708,388,outside,0.825,-0.3715,-0.5748,0.6379,-1.4883,0.7345
+IHA_08_standard_in_small_pose,47577,1.2801,4.957,0.9194,2.4329,1.5757,0.045,0.0449,2.4679,-0.3022,0.9194,0.2251,0.3415,181,outside,0.6477,-0.6621,0.6541,-0.5585,1.5242,1.2965
+small_in_nominal_pose,46679,0.7305,4.5932,0.9363,1.2027,0.0371,0.0047,0.0193,1.7477,0.9559,0.0371,0.0196,0.139,0,outside,0.0,0.0,0.0,0.0,0.0,0.0

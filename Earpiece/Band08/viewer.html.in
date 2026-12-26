@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EEG 08 · 4-electrode neckband</title>
+<style>
+:root {
+  font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
+  color: #242631;
+  color-scheme: light;
+  --secondary: #66676e;
+  --edge: #3325141f;
+  --gutter: clamp(14px, 3.7vw, 72px);
+}
+* { box-sizing: border-box }
+body {
+  margin: 0;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 320px;
+  display: grid;
+  grid-template: auto minmax(0,1fr) auto / minmax(0,1fr);
+  background: radial-gradient(ellipse at 50% 38%, #fffefa 4%, #f8f7f4 56%, #efede9);
+}
+header, footer { padding-inline: var(--gutter) }
+header, .title, .parts, .group, .zoom {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+header { justify-content: space-between; padding-top: clamp(14px, 3.5vh, 42px) }
+h1 { font-size: 20px; font-weight: 650; letter-spacing: -.035em; margin: 0 }
+.title span { padding-left: 13px; border-left: 1px solid #33251442; color: var(--secondary) }
+button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  white-space: nowrap;
+  font: 550 13px/1 "Segoe UI", system-ui, sans-serif;
+  cursor: pointer;
+  border-radius: 99px;
+  height: 35px;
+  min-width: 58px;
+  padding: 0 15px;
+  -webkit-tap-highlight-color: transparent;
+  transition: color .14s ease, background-color .14s ease;
+}
+button:hover { background: #3126150c }
+button:active { background: #3126151c }
+button[aria-pressed="true"] { background: #2a2d3b; color: white }
+:focus-visible { outline: 2px solid #c84429; outline-offset: 3px }
+.group, .round {
+  border: 1px solid var(--edge);
+  background: #ffffffa6;
+  border-radius: 99px;
+  box-shadow: 0 2px 3px #33251405, 0 5px 16px #33251404;
+}
+.group { padding: 3px; gap: 2px }
+.round { display: grid; place-items: center; min-width: 0; height: 42px; width: 42px; padding: 0 }
+.round:hover { background: white }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round }
+main { overflow: hidden; position: relative; min-width: 0; min-height: 0; isolation: isolate }
+#shadow { position: absolute; top: 0; left: 0; transform-origin: 0 0; pointer-events: none; z-index: -1 }
+#stage { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; outline-offset: -3px }
+#stage:active { cursor: grabbing }
+#message { position: absolute; top: 44%; left: 10%; right: 10%; margin: 0; text-align: center; color: var(--secondary) }
+footer {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 14px;
+  align-items: center;
+  padding-bottom: clamp(14px, 3.3vh, 38px);
+}
+.ruler { justify-self: start; text-align: center; font-size: 12px; color: var(--secondary); font-variant-numeric: tabular-nums }
+#scale { display: block; margin: 4px auto; height: 6px; border: 1px solid #595761; border-top: 0 }
+#angles button[aria-pressed="true"] { background: #fbe5dc; color: #983e24 }
+.zoom { justify-self: end; gap: 4px }
+.zoom .round { width: 37px; height: 37px }
+#percent { min-width: 51px; padding-inline: 3px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--secondary) }
+.hint { grid-column: 1/-1; text-align: center; color: var(--secondary); margin: 0; font-size: 12px }
+.touch { display: none }
+@media (pointer: coarse) { .touch { display: inline } .mouse { display: none } }
+@media (max-width: 780px) {
+  .group button { padding-inline: 11px; min-width: 50px }
+  #percent { min-width: 44px }
+  .zoom { gap: 2px }
+  .zoom .round { width: 34px; height: 34px }
+}
+@media (max-width: 670px) {
+  .title { flex-direction: column; gap: 0; align-items: start }
+  .title span { padding: 0; border: 0; font-size: 12px }
+  footer { grid-template-columns: 1fr 1fr; gap: 10px }
+  #angles { grid-area: 2/1/3/3; justify-self: center }
+  #angles button { min-width: clamp(42px,13vw,66px); padding-inline: clamp(6px,2.4vw,12px) }
+  #scale { margin-bottom: 0 }
+  .zoom { gap: 5px }
+}
+@media (max-width: 450px) {
+  h1 { font-size: 18px }
+  .parts { gap: 7px }
+  #mode button { min-width: 45px; padding-inline: 10px }
+  button { font-size: 12.5px }
+  .hint { font-size: 11px }
+}
+@media (max-width: 355px) {
+  #mode button { min-width: 39px; padding-inline: 7px }
+  #reset { width: 36px; height: 36px }
+  #angles button { min-width: 36px; padding-inline: 6px }
+  .hint { display: none }
+}
+@media (max-height: 525px) {
+  .hint { display: none }
+  header { padding-top: 6px }
+  footer { padding-bottom: 6px; gap: 5px }
+  .group button { height: 30px }
+  .round { height: 36px; width: 36px }
+}
+@media (max-height: 525px) and (min-width: 480px) {
+  footer { grid-template-columns: 1fr auto 1fr; gap: 4px }
+  #angles { grid-area: 1/2/2/3 }
+  #angles button { padding-inline: 8px; min-width: 40px }
+  #percent { display: none }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="title"><h1>EEG 08</h1><span id="contacts">4 electrodes</span></div>
+  <div class="parts">
+    <div id="mode" class="group" role="group" aria-label="Visible parts">
+      <button data-mode="pair" aria-pressed="true" title="Show the full neckband">Pair</button>
+      <button data-mode="left" aria-pressed="false" title="Isolate the left side">Left</button>
+      <button data-mode="right" aria-pressed="false" title="Isolate the right side">Right</button>
+    </div>
+    <button id="reset" class="round" title="Reset view and show pair" aria-label="Reset view and show pair">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v6h6M4.35 10A8 8 0 1 1 5 16"/></svg>
+    </button>
+  </div>
+</header>
+<main>
+  <canvas id="shadow" aria-hidden="true"></canvas>
+  <canvas id="stage" tabindex="0" aria-label="Neckband with two EEG electrodes per side. Use arrow keys to rotate, plus or minus to zoom and Home to reset."></canvas>
+  <p id="message" role="status">Loading model…</p>
+</main>
+<footer>
+  <div class="ruler"><span id="length"></span><span id="scale"></span></div>
+  <div id="angles" class="group" role="group" aria-label="Viewing angle">
+    <button aria-pressed="true" aria-label="Three-quarter view">3/4</button>
+    <button aria-pressed="false">Side</button>
+    <button aria-pressed="false">Top</button>
+    <button aria-pressed="false">Front</button>
+    <button aria-pressed="false" title="View the two skin-facing EEG electrodes on one side">Electrodes</button>
+  </div>
+  <div class="zoom">
+    <button id="out" class="round" aria-label="Zoom out" title="Zoom out">
+      <svg aria-hidden="true" viewBox="0 0 22 22"><path d="M4 11h14"/></svg>
+    </button>
+    <button id="percent" aria-label="Fit model to view" title="Fit model to view">100%</button>
+    <button id="in" class="round" aria-label="Zoom in" title="Zoom in">
+      <svg aria-hidden="true" viewBox="0 0 22 22"><path d="M4 11h14M11 4v14"/></svg>
+    </button>
+  </div>
+  <p class="hint"><span class="mouse">Drag to rotate  &nbsp;·&nbsp;  Scroll to zoom  &nbsp;·&nbsp;  Shift + drag to pan</span><span class="touch">Drag to rotate  &nbsp;·&nbsp;  Pinch to zoom</span></p>
+</footer>
+<script type="application/octet-stream" id="model">__MODEL_BASE64__</script>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const canvas = byId("stage"), message = byId("message"), shadow = byId("shadow");
+const views = Array.from(document.querySelectorAll("#angles button"));
+const modes = Array.from(document.querySelectorAll("#mode button"));
+const gl = canvas.getContext("webgl2", {alpha: true, antialias: true, premultipliedAlpha: true});
+
+// Read embedded, uncompressed GLB geometry. Flatten the node transforms once.
+function readModel() {
+  const binary = atob(document.getElementById("model").textContent.trim());
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; ++i) bytes[i] = binary.charCodeAt(i);
+  const data = new DataView(bytes.buffer);
+  if (data.getUint32(0,true) !== 0x46546c67) throw Error("Missing GLB data");
+  const end = 20 + data.getUint32(12,true);
+  const doc = JSON.parse(new TextDecoder().decode(bytes.subarray(20,end)));
+  const constructors = {5120:Int8Array, 5121:Uint8Array, 5122:Int16Array, 5123:Uint16Array, 5125:Uint32Array, 5126:Float32Array};
+  function attribute(id) {
+    const a = doc.accessors[id], view = doc.bufferViews[a.bufferView], C = constructors[a.componentType];
+    const size = {SCALAR:1,VEC2:2,VEC3:3,VEC4:4}[a.type], step = C.BYTES_PER_ELEMENT;
+    const start = end + 8 + (view.byteOffset || 0) + (a.byteOffset || 0);
+    const stride = (view.byteStride || size * step) / step;
+    const raw = new C(bytes.buffer, start, (a.count - 1) * stride + size);
+    if (stride === size && !a.normalized) return raw;
+    const out = new Float32Array(a.count * size);
+    const divisor = a.normalized ? ({5120:127,5121:255,5122:32767,5123:65535}[a.componentType] || 1) : 1;
+    for (let i = 0; i < a.count; i++)
+      for (let k = 0; k < size; k++) out[i*size+k] = raw[i*stride+k] / divisor;
+    return out;
+  }
+  const local = node => {
+    if (node.matrix) return node.matrix;
+    const [x,y,z,w] = node.rotation || [0,0,0,1], [a,b,c] = node.scale || [1,1,1];
+    return [
+      a*(1-2*y*y-2*z*z), a*2*(x*y+w*z), a*2*(x*z-w*y), 0,
+      b*2*(x*y-w*z), b*(1-2*x*x-2*z*z), b*2*(y*z+w*x), 0,
+      c*2*(x*z+w*y), c*2*(y*z-w*x), c*(1-2*x*x-2*y*y), 0,
+      ...(node.translation || [0,0,0]), 1
+    ];
+  };
+  const compose = (a,b) => b.map((_,i) => {
+    const r = i%4, c = i-r;
+    return a[r]*b[c] + a[r+4]*b[c+1] + a[r+8]*b[c+2] + a[r+12]*b[c+3];
+  });
+  const parts = [], lo = [Infinity,Infinity,Infinity], hi = lo.map(x => -x);
+  function visit(id, parent, inheritedSide="") {
+    const node = doc.nodes[id], m = compose(parent, local(node));
+    const name = node.name || doc.meshes[node.mesh]?.name || "";
+    const side = (/^(left|right|band)\b/i.exec(name)?.[1] || inheritedSide).toLowerCase();
+    const cross = (i,j) => [m[i+1]*m[j+2]-m[i+2]*m[j+1],m[i+2]*m[j]-m[i]*m[j+2],m[i]*m[j+1]-m[i+1]*m[j]];
+    const nx = cross(4,8), ny = cross(8,0), nz = cross(0,4);
+    for (const p of doc.meshes[node.mesh]?.primitives || []) {
+      const a = p.attributes;
+      const pos = attribute(a.POSITION), norm = a.NORMAL == null ? null : attribute(a.NORMAL);
+      const xyz = new Float32Array(pos.length), normals = new Float32Array(pos.length);
+      const indices = p.indices == null ? Uint32Array.from({length:pos.length/3}, (_,i) => i) : new Uint32Array(attribute(p.indices));
+      for (let i = 0; i < pos.length; i+=3) {
+        for (let k = 0; k < 3; k++) {
+          const v = xyz[i+k] = pos[i]*m[k] + pos[i+1]*m[k+4] + pos[i+2]*m[k+8] + m[k+12];
+          lo[k] = Math.min(lo[k],v); hi[k] = Math.max(hi[k],v);
+          if (norm) normals[i+k] = norm[i]*nx[k] + norm[i+1]*ny[k] + norm[i+2]*nz[k];
+        }
+      }
+      if (!norm) {
+        for (let i = 0; i < indices.length; i+=3) {
+          const a = 3*indices[i], b = 3*indices[i+1], c = 3*indices[i+2];
+          for (let k = 0; k < 3; k++) {
+            const j = (k+1)%3, l = (k+2)%3;
+            const n = (xyz[b+j]-xyz[a+j])*(xyz[c+l]-xyz[a+l]) - (xyz[b+l]-xyz[a+l])*(xyz[c+j]-xyz[a+j]);
+            normals[a+k] += n; normals[b+k] += n; normals[c+k] += n;
+          }
+        }
+      }
+      const mat = doc.materials?.[p.material]?.pbrMetallicRoughness || {};
+      const colors = a.COLOR_0 == null ? null : new Float32Array(attribute(a.COLOR_0));
+      parts.push({side, xyz, normals, indices, colors, mat});
+    }
+    for (const child of node.children || []) visit(child,m,side);
+  }
+  for (const root of doc.scenes[doc.scene || 0].nodes) visit(root,local({}));
+  if (!parts.length) throw Error("No mesh found");
+  const scale = 2 / Math.max(...hi.map((v,i) => v-lo[i]));
+  for (const {xyz} of parts)
+    for (let i = 0; i < xyz.length; i++) xyz[i] = (xyz[i] - (hi[i%3]+lo[i%3])/2) * scale;
+  return {parts, scale};
+}
+
+const vertex = `#version 300 es
+invariant gl_Position;
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec3 color;
+uniform mat3 turn;
+uniform vec3 center;
+uniform vec2 fit, pan;
+out vec3 point, surface, tint;
+void main() {
+  point = turn * (position - center);
+  surface = turn * normalize(normal);
+  tint = color;
+  gl_Position = vec4(point.xy * fit + pan, -0.4 * point.z, 1.0);
+}`;
+const fragment = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform vec3 base;
+uniform float metal, rough;
+uniform sampler2D depthMap;
+uniform vec2 fit;
+in vec3 point, surface, tint;
+out vec4 result;
+
+// Camera-space studio reflections. Broad light panels give the metal its satin finish.
+vec3 studio(vec3 r) {
+  float blur = rough * 0.38 + 0.015;
+  float horizon = smoothstep(-blur,blur,r.y + 0.16*r.x + 0.025);
+  vec3 env = mix(vec3(0.16,0.17,0.21),vec3(0.96,0.97,1.0),horizon);
+  env += vec3(1.28,1.18,1.04) * smoothstep(0.65-blur,0.94,dot(r,normalize(vec3(-0.7,0.65,0.35))));
+  env += vec3(1.35) * (1.0-smoothstep(0.04,0.12+blur,abs(r.x-0.63))) * smoothstep(-0.7,0.4,r.y);
+  env += vec3(0.60,0.66,0.78) * smoothstep(0.48,0.97,-r.z);
+  return env;
+}
+
+// Depth neighbors estimate short-range shadow at seams and contact edges.
+float visibility(vec3 n) {
+  vec2 viewport = vec2(textureSize(depthMap,0));
+  vec2 stepSize = 2.0 / (viewport * fit);
+  float phase = 6.283185 * fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00584))));
+  float sum = 0.0;
+  for (int i=0; i<16; ++i) {
+    float angle = phase + float(i)*2.39996;
+    float distanceXY = (float(i)+1.0)*0.0036;
+    vec2 xy = floor(gl_FragCoord.xy + vec2(cos(angle),sin(angle))*distanceXY/stepSize) + 0.5;
+    float z = texture(depthMap,xy/viewport).r;
+    vec3 d = vec3((xy-gl_FragCoord.xy)*stepSize,(gl_FragCoord.z-z)*5.0);
+    float len = max(0.0001,length(d));
+    sum += max(0.0,dot(n,d)/len - 0.08) * (1.0-smoothstep(0.009,0.095,len));
+  }
+  return max(0.42,1.0-sum*0.106);
+}
+void main() {
+  vec3 n = normalize(surface), v = normalize(vec3(-point.xy*0.24,1.0));
+  if (n.z < 0.0) n = -n;
+  vec3 pigment = base * tint;
+  float key = max(0.0,dot(n,normalize(vec3(-0.57,0.78,0.75))));
+  float fill = max(0.0,dot(n,normalize(vec3(0.7,0.12,0.5))));
+  vec3 light = vec3(0.29 + 0.10*n.y) + vec3(0.73,0.70,0.67)*key + vec3(0.19,0.20,0.23)*fill;
+  vec3 f0 = mix(vec3(0.031),pigment,metal);
+  vec3 fresnel = f0 + (1.0-f0)*pow(1.0-clamp(dot(n,v),0.0,1.0),5.0);
+  vec3 spec = studio(reflect(-v,n)) * fresnel * (1.0-rough*0.48);
+  float rim = max(0.0,dot(n,normalize(vec3(0.32,0.82,-0.48))));
+  vec3 c = (pigment*(1.0-metal)*light + spec + 0.06*rim*rim) * visibility(n);
+  c = min(c,vec3(0.80)) + 0.2*(1.0-exp(-5.0*max(c-0.80,vec3(0.0))));
+  result = vec4(pow(c,vec3(1.0/2.2)),1.0);
+}`;
+
+function program(fs) {
+  const p = gl.createProgram();
+  for (const [type,src] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fs]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s,src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p,s); gl.deleteShader(s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p));
+  const uniforms = {p};
+  for (const name of ["turn","center","fit","pan","base","metal","rough"]) uniforms[name] = gl.getUniformLocation(p,name);
+  return uniforms;
+}
+
+function viewer({parts,scale}) {
+  const studio = program(fragment), depth = program("#version 300 es\nvoid main(){}");
+  const fbo = gl.createFramebuffer(), texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D,texture);
+  for (const key of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D,key,gl.NEAREST);
+  for (const key of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D,key,gl.CLAMP_TO_EDGE);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,texture,0);
+  gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
+  gl.enable(gl.DEPTH_TEST);
+  gl.vertexAttrib3f(2,1,1,1);
+  const meshes = parts.map(({side,xyz,normals,indices,colors,mat}) => {
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    for (const [location,values] of [xyz,normals,colors].entries()) {
+      if (!values) continue;
+      gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER,values,gl.STATIC_DRAW);
+      gl.vertexAttribPointer(location,values.length*3/xyz.length,gl.FLOAT,false,0,0);
+      gl.enableVertexAttribArray(location);
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.STATIC_DRAW);
+    return {vao,count:indices.length,side,xyz,
+            color: mat.baseColorFactor?.slice(0,3) || [.88,.18,.09],
+            metal: mat.metallicFactor ?? 0, rough: mat.roughnessFactor ?? .42};
+  });
+  const sets = {pair:meshes, left:meshes.filter(m=>m.side==="left"), right:meshes.filter(m=>m.side==="right")};
+  if (!sets.left.length || !sets.right.length) throw Error("Expected left and right assemblies");
+
+  // Approximate studio floor shadow. A top-down height field keeps only the
+  // lowest surface in each cell. Higher cells cast wider, softer shadows.
+  const shadowMaps = {}, resolution=224;
+  shadow.width=shadow.height=resolution;
+  const shadowCtx = shadow.getContext("2d");
+  function floorShadow(parts) {
+    const cells=76, cell=2.04/cells, n=resolution, unit=n/4;
+    const grid = new Float32Array(cells*cells).fill(Infinity);
+    let bottom=Infinity;
+    for (const {xyz} of parts) {
+      for (let i=0;i<xyz.length;i+=3) {
+        const col=Math.floor((xyz[i]+1.02)/cell), row=Math.floor((xyz[i+2]+1.02)/cell);
+        const k=row*cells+col;
+        grid[k]=Math.min(grid[k],xyz[i+1]);
+        bottom=Math.min(bottom,xyz[i+1]);
+      }
+    }
+    const level=bottom-.103;
+    const field=new Float32Array(n*n);
+    for (let i=0; i<grid.length; ++i) {
+      if (!Number.isFinite(grid[i])) continue;
+      const x=((i%cells+.5)*cell+.98)*unit, z=((Math.floor(i/cells)+.5)*cell+.98)*unit;
+      const height=grid[i]-level, sigma=(.052+.36*height)*unit;
+      const r=Math.ceil(2.75*sigma), a=0.5/(sigma*sigma);
+      const strength=cell*cell*unit*unit*a/Math.PI*Math.exp(-1.72*height);
+      for (let j=Math.max(0,Math.floor(z-r));j<Math.min(n,z+r);j++) {
+        const v=strength*Math.exp(-a*(j-z)*(j-z));
+        for (let k=Math.max(0,Math.floor(x-r));k<Math.min(n,x+r);k++) {
+          field[j*n+k]+=v*Math.exp(-a*(k-x)*(k-x));
+        }
+      }
+    }
+    const map=shadowCtx.createImageData(n,n);
+    for (let i=0;i<field.length;i++) {
+      map.data[4*i]=48; map.data[4*i+1]=30; map.data[4*i+2]=29;
+      map.data[4*i+3]=Math.min(60,field[i]*114);
+    }
+    return {map,level};
+  }
+
+  const rad=Math.PI/180;
+  // Orthographic camera, in degrees from the wearer's right toward the front.
+  const angles = {
+    pair:  [[158,14],[180,0],[90,90],[90,0]],
+    left:  [[200,12],[180,0],[90,90],[90,0],[0,2]],
+    right: [[-20,12],[0,0],[90,90],[90,0],[180,2]]
+  };
+  let mode="pair", activeAngle=0;
+  let width=0, height=0, zoom=1, panX=0, panY=0, pending=0, transition=null;
+  let [yaw,pitch]=angles.pair[0].map(v=>v*rad);
+  const redraw = () => { if (!pending) pending = requestAnimationFrame(draw); };
+  function setMode(next) {
+    mode=next;
+    byId("contacts").textContent=mode==="pair"?"4 electrodes":"2 electrodes";
+    modes.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.mode===mode)));
+    shadowMaps[mode] ||= floorShadow(sets[mode]);
+    shadowCtx.putImageData(shadowMaps[mode].map,0,0);
+  }
+  function measure(pixelsPerMm) {
+    const maxWidth = Math.max(49,Math.min(99,canvas.clientWidth*.13));
+    const length = [100,50,20,10,5,2,1,.5,.2,.1].find(mm=>mm*pixelsPerMm<=maxWidth) || .1;
+    byId("length").textContent = length+" mm";
+    byId("scale").style.width = (length*pixelsPerMm)+"px";
+    byId("percent").textContent = Math.round(zoom*100)+"%";
+  }
+  function draw(now) {
+    pending=0;
+    if (transition) {
+      const t=Math.max(0,Math.min(1,(now-transition.start)/380));
+      const f=t*t*(3-2*t), a=transition;
+      yaw=a.y+f*a.dy; pitch=a.p+f*a.dp; zoom=a.z+f*(1-a.z);
+      panX=a.x*(1-f); panY=a.b*(1-f);
+      if (t<1) redraw(); else transition=null;
+    }
+    const w=canvas.clientWidth, h=canvas.clientHeight;
+    if (!w || !h) return;
+    const dpr=Math.min(Math.max(devicePixelRatio||1,1.25),2.5,Math.sqrt(4400000/(w*h)));
+    if (width!==Math.round(w*dpr) || height!==Math.round(h*dpr)) {
+      width=canvas.width=Math.round(w*dpr); height=canvas.height=Math.round(h*dpr);
+      gl.viewport(0,0,width,height);
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.DEPTH_COMPONENT24,width,height,0,gl.DEPTH_COMPONENT,gl.UNSIGNED_INT,null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE) throw Error("Depth buffer unavailable");
+    }
+    const c=Math.cos(yaw), s=Math.sin(yaw), t=Math.cos(pitch), u=Math.sin(pitch);
+    const turn=[c,-s*u,s*t, 0,t,u, -s,-c*u,c*t];
+    // Use tight projected bounds. No rescaling of the underlying physical geometry.
+    let xmin=Infinity,ymin=Infinity,xmax=-Infinity,ymax=-Infinity;
+    for (const {xyz} of sets[mode]) {
+      for (let i=0;i<xyz.length;i+=3) {
+        const x=c*xyz[i]-s*xyz[i+2], y=t*xyz[i+1]-u*(s*xyz[i]+c*xyz[i+2]);
+        xmin=Math.min(xmin,x); xmax=Math.max(xmax,x); ymin=Math.min(ymin,y); ymax=Math.max(ymax,y);
+      }
+    }
+    const cx=(xmax+xmin)/2, cy=(ymax+ymin)/2;
+    const fillX=w<650 ? .9 : mode==="pair" ? .81 : .74;
+    const pixels=Math.min(w*fillX/(xmax-xmin),h*.776/(ymax-ymin))*zoom;
+    const lift=h*.018*t, tx=panX-pixels*cx, ty=panY+pixels*cy-lift;
+    measure(pixels*scale*.001);
+
+    const k=pixels*4/resolution, a=Math.max(u,.095);
+    const left=w/2+tx+2*pixels*(s-c);
+    const top=h/2+ty-pixels*(t*shadowMaps[mode].level+2*a*(s+c));
+    shadow.style.transform="matrix("+[k*c,k*s*a,-k*s,k*c*a,left,top].join(",")+")";
+    shadow.style.opacity=String(Math.min(1,Math.max(0,(u+.10)*6)));
+
+    function pass(program) {
+      gl.useProgram(program.p);
+      gl.uniformMatrix3fv(program.turn,false,turn);
+      gl.uniform3fv(program.center,[0,0,0]);
+      gl.uniform2f(program.fit,2*pixels/w,2*pixels/h);
+      gl.uniform2f(program.pan,2*tx/w,-2*ty/h);
+      for (const mesh of sets[mode]) {
+        gl.bindVertexArray(mesh.vao);
+        if (program===studio) {
+          gl.uniform3fv(program.base,mesh.color);
+          gl.uniform1f(program.metal,mesh.metal);
+          gl.uniform1f(program.rough,mesh.rough);
+        }
+        gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_INT,0);
+      }
+    }
+    gl.bindTexture(gl.TEXTURE_2D,null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    pass(depth);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.bindTexture(gl.TEXTURE_2D,texture);
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    pass(studio);
+    message.hidden=true;
+  }
+  function mark(i) {
+    activeAngle=i;
+    views.forEach((b,k)=>b.setAttribute("aria-pressed",String(i===k)));
+  }
+  function preset(i, instant=false) {
+    if (i===4 && mode==="pair") { setMode("left"); instant=true; }
+    const [y,p]=angles[mode][i].map(v=>v*rad), delta=y-yaw;
+    transition={y:yaw,p:pitch,z:zoom,x:panX,b:panY,dy:Math.atan2(Math.sin(delta),Math.cos(delta)),dp:p-pitch,start:performance.now()};
+    if (instant||matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      yaw=y; pitch=p; zoom=1; panX=panY=0; transition=null;
+    }
+    mark(i); redraw();
+  }
+  function orbit(dx,dy) {
+    transition=null; yaw-=dx; pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,pitch+dy));
+    mark(-1); redraw();
+  }
+  function magnify(delta, x=0, y=0) {
+    transition=null;
+    const next = Math.max(0.4,Math.min(4.0,zoom*delta));
+    panX=x+(panX-x)*next/zoom; panY=y+(panY-y)*next/zoom;
+    zoom=next; redraw();
+  }
+  function pan(dx,dy) {
+    transition=null; panX+=dx; panY+=dy; redraw();
+  }
+  const fingers = new Map();
+  function separation() {
+    const [a,b] = fingers.values();
+    return Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY));
+  }
+  canvas.onpointerdown = e => {
+    if (e.button!==0) return;
+    canvas.setPointerCapture(e.pointerId);
+    fingers.set(e.pointerId,e);
+  };
+  canvas.onpointermove = e => {
+    if (!fingers.has(e.pointerId)) return;
+    const prev=fingers.get(e.pointerId), d=fingers.size===2 ? separation() : 1;
+    fingers.set(e.pointerId,e);
+    const dx=e.clientX-prev.clientX, dy=e.clientY-prev.clientY;
+    if (fingers.size===2) {
+      const [a,b] = fingers.values(), r=canvas.getBoundingClientRect();
+      pan(dx/2,dy/2);
+      magnify(separation()/d,(a.clientX+b.clientX-r.width)/2-r.left,(a.clientY+b.clientY-r.height)/2-r.top);
+    } else if (fingers.size===1) {
+      if (e.shiftKey) pan(dx,dy); else orbit(dx*0.009,dy*0.009);
+    }
+  };
+  canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = e => fingers.delete(e.pointerId);
+  canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    magnify(Math.exp(-e.deltaY*(e.deltaMode===1 ? 0.045 : 0.0012)),e.offsetX-canvas.clientWidth/2,e.offsetY-canvas.clientHeight/2);
+  }, {passive:false});
+  canvas.onkeydown = e => {
+    const action = {ArrowLeft:()=>orbit(-0.15,0),ArrowRight:()=>orbit(0.15,0),
+      ArrowUp:()=>orbit(0,-0.15),ArrowDown:()=>orbit(0,0.15),
+      "+":()=>magnify(1.12),"=":()=>magnify(1.12),"-":()=>magnify(1/1.12),Home:()=>reset()}[e.key];
+    if (action) { e.preventDefault(); action(); }
+  };
+  function reset() {
+    const isolated=mode!=="pair";
+    setMode("pair"); preset(0,isolated);
+  }
+  views.forEach((button,i) => button.onclick = () => preset(i));
+  modes.forEach(button=>button.onclick=()=>{
+    const next = button.dataset.mode;
+    if (next===mode) return;
+    setMode(next);
+    preset(activeAngle<0 || activeAngle===4 && mode==="pair" ? 0 : activeAngle,true);
+  });
+  byId("percent").onclick=()=>{ transition=null; zoom=1; panX=panY=0; redraw(); };
+  byId("in").onclick=()=>magnify(1.22);
+  byId("out").onclick=()=>magnify(1/1.22);
+  byId("reset").onclick=reset;
+  canvas.ondblclick=()=>preset(0);
+  setMode("pair");
+  new ResizeObserver(redraw).observe(canvas);
+  draw(performance.now());
+}
+try {
+  if (!gl) throw Error("WebGL 2 unavailable");
+  viewer(readModel());
+} catch (err) {
+  console.error(err);
+  message.textContent = gl ? "Could not load the embedded geometry." : "Open this model in a browser with WebGL 2 enabled.";
+}
+</script>
+</body>
+</html>

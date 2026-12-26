@@ -7,7 +7,8 @@ function result = seeg_high_gamma_psd(edfPath, outputXlsx, opts)
 % Peak "amplitude" is PSD in uV^2/Hz, NOT voltage amplitude. Epochs are
 % [-0.5,0) and [0,0.5), aligned to the first electrode sample at/after onset.
 % A full-epoch periodic Hann periodogram gives 2 Hz frequency-bin spacing.
-% A continuous 49-51 Hz zero-phase Butterworth notch precedes epoching.
+% By default a continuous 49-51 Hz zero-phase Butterworth notch precedes
+% epoching; the screen_resample profile applies the preprocessing below.
 % Only consecutive contacts on the same shaft form a bipolar derivation.
 %
 % Options: TriggerChannel, TriggerPolarity, TriggerThreshold (native EDF
@@ -16,11 +17,22 @@ function result = seeg_high_gamma_psd(edfPath, outputXlsx, opts)
 % overrides ShaftNames), ExcludeLabels (exact labels), SaveMat,
 % AnalysisStartSeconds (default 0), AnalysisEndSeconds (default Inf).
 % FrequencyBand (default [80 150]), WriteWorkbook (default true).
-% Optional fixed-baseline ratios: NormalizationBands (N-by-2 Hz limits),
+% PreprocessingProfile: "legacy" (default) or "screen_resample". The latter
+% screens native monopolar contacts through Python/SciPy, then resamples
+% retained bipolar signals to 400 Hz and applies 0.5-195 Hz/harmonic filters.
+% Optional ratios: NormalizationBands (N-by-2 Hz limits),
+% NormalizationBaseline ("fixed", default, or "pretrigger"),
 % BaselineIntervalSeconds ([start end]), ExperimentAfterIntervalSeconds.
 % See run_subject2_normalized_analysis.m for the 50-150 / 150-256 Hz setup.
-% A specified interval retains only triggers whose aligned 500 ms before
-% AND after windows fit inside it for every pair. Times remain EDF-relative.
+% EnableHFB (default false) additionally extracts five 20 Hz Hilbert-envelope
+% bands from 70-170 Hz. HFBFDRAlpha (default .05) controls paired two-sided
+% trial tests and subject/run-wide Benjamini-Hochberg correction. This HFB
+% envelope measure is separate from the frequency-bin PSD baseline ratios.
+% ComputeWholeTaskPSD (default false) adds whole-run mean PSD/ratio summaries
+% for NormalizationBands, covering every run sample with 500 ms windows.
+% For PSD, a specified interval retains only triggers whose aligned 500 ms
+% before AND after windows fit inside it for every pair. HFB selects its
+% complete 400 ms before / 800 ms after windows separately. EDF clock retained.
 % Default shafts match the supplied acquisition. Change ShaftNames for a
 % different implantation. An empty ShaftNames enables generic detection;
 % this cannot distinguish a depth contact from a numbered scalp channel.
@@ -113,6 +125,25 @@ if contains(string(info.Reserved),"EDF+C")
     clear tt
 end
 recordingEnd = reader.StartSeconds+reader.NumRecords*recordSeconds;
+lineNoiseQC=table(); lineNoiseDetails=struct(); rejectedContacts=strings(0,1);
+outputFsAll=fsAll;
+if opts.PreprocessingProfile=="screen_resample"
+    eligible=channels.Role=="bipolar_contact" | channels.Role=="unpaired_contact";
+    if any(fsAll(eligible)<opts.TargetSampleRate-1e-9)
+        error('seeg:Upsampling','TargetSampleRate cannot exceed any selected contact sample rate.');
+    end
+    [lineNoiseQC,lineNoiseDetails]=screenLineNoise(edfPath,labels(eligible),opts);
+    rejectedContacts=lineNoiseQC.EDFLabel(lineNoiseQC.Rejected);
+    effectiveOpts=opts;
+    effectiveOpts.ExcludeLabels=unique([opts.ExcludeLabels;rejectedContacts],'stable');
+    [pairs,channels]=makePairs(labels,fsAll,string(info.PhysicalDimensions(:)),triggerIndex,effectiveOpts);
+    channels.Role(ismember(labels,rejectedContacts))="line_noise_excluded";
+    if isempty(pairs)
+        error('seeg:NoPairsAfterQC','Line-noise exclusions leave no adjacent bipolar pairs (threshold %.9g uV). Rejected: %s.',lineNoiseDetails.threshold_uV,strjoin(rejectedContacts,', '));
+    end
+    outputFsAll(eligible)=opts.TargetSampleRate;
+    channels.OutputSampleRate_Hz=outputFsAll;
+end
 analysisStart = max(opts.AnalysisStartSeconds,reader.StartSeconds);
 analysisEnd = opts.AnalysisEndSeconds;
 if isinf(analysisEnd), analysisEnd = recordingEnd; end
@@ -124,11 +155,13 @@ dc = readSignal(edfPath,reader,triggerIndex);
 [triggers,triggerSettings] = detectTriggers(dc,fsAll(triggerIndex),reader.StartSeconds,opts);
 clear dc
 allTriggers = triggers;
+hfbTriggers=allTriggers(allTriggers.Onset_s>=analysisStart-1e-9 & ...
+    allTriggers.Onset_s<analysisEnd,:);
 allNearby = [false; diff(triggers.Onset_s)<0.5] | [diff(triggers.Onset_s)<0.5; false];
 selected = true(height(triggers),1);
 intervalSpecified = opts.AnalysisStartSeconds ~= 0 || isfinite(opts.AnalysisEndSeconds);
 if intervalSpecified
-    for pairFs = unique(fsAll(pairs.AnodeIndex))'
+    for pairFs = unique(outputFsAll(pairs.AnodeIndex))'
         aligned = reader.StartSeconds + ...
             ceil((triggers.Onset_s-reader.StartSeconds)*pairFs-1e-9)/pairFs;
         selected = selected & aligned-0.5 >= analysisStart-1e-9 & ...
@@ -136,7 +169,7 @@ if intervalSpecified
     end
 end
 triggers = triggers(selected,:);
-if isempty(triggers)
+if isempty(triggers) && (~opts.EnableHFB || isempty(hfbTriggers))
     error('seeg:NoTriggersInInterval', ...
         'No triggers have complete 500 ms before/after windows inside [%.9g, %.9g) seconds.', ...
         analysisStart,analysisEnd);
@@ -148,6 +181,9 @@ nTriggers = height(triggers);
 nPairs = height(pairs);
 if 1+2*nTriggers > 16384 || nPairs*nTriggers > 1048575
     error('seeg:ExcelSize','Results exceed Excel dimensions. Analyze a shorter continuous recording.');
+end
+if opts.EnableHFB && nPairs*height(hfbTriggers)>1048575
+    error('seeg:ExcelSize','HFB trials exceed Excel dimensions. Analyze a shorter continuous recording.');
 end
 fprintf('Trigger channel: %s | %d pulses | %d bipolar pairs\n',labels(triggerIndex),nTriggers,nPairs);
 fprintf('Analysis interval: [%.9g, %.9g) s | %d of %d detected triggers retained\n', ...
@@ -171,12 +207,17 @@ spectra = repmat(struct('ElectrodePair',"",'Frequency_Hz',[], ...
 normalize = ~isempty(opts.NormalizationBands);
 normalizedTrials = cell(nPairs,1); normalizedSummary = cell(nPairs,1);
 normalizedSpectra = cell(nPairs,1);
+preprocessingDetails=cell(nPairs,1);
+hfbSummaries=cell(nPairs,1); hfbTrials=cell(nPairs,1);
+hfbSeries=cell(nPairs,1);
+wholeTaskSummaries=cell(nPairs,1); wholeTaskSpectra=cell(nPairs,1);
 cachedIndex = 0; cachedSignal = [];
 for p = 1:nPairs
     a = pairs.AnodeIndex(p); b = pairs.CathodeIndex(p);
-    fs = fsAll(a);
+    nativeFs=fsAll(a); fs=outputFsAll(a);
     requiredUpper = max([opts.FrequencyBand(2);opts.NormalizationBands(:,2)]);
-    if fs/2 < requiredUpper-1e-9 || fs/2 <= 51 || abs(fs-fsAll(b)) > 1e-9
+    if opts.EnableHFB, requiredUpper=max(requiredUpper,170); end
+    if fs/2 < requiredUpper-1e-9 || fs/2 <= 51 || abs(nativeFs-fsAll(b)) > 1e-9
         error('seeg:SampleRate','%s requires matching rates with Nyquist >= %g Hz and > 51 Hz.',pairs.ElectrodePair(p),requiredUpper);
     end
     n = round(0.5*fs);
@@ -195,11 +236,69 @@ for p = 1:nPairs
     if any(~isfinite(bipolar))
         error('seeg:NonfiniteData','Nonfinite samples in %s.',pairs.ElectrodePair(p));
     end
-    % Order-2 Butterworth prototype => order-4 bandstop; filtfilt is zero
-    % phase with squared magnitude response. SOS avoids numerical issues.
-    [z,poles,k] = butter(2,[49 51]/(fs/2),'stop');
-    [sos,g] = zp2sos(z,poles,k);
-    bipolar = filtfilt(sos,g,bipolar);
+    [bipolar,processedFs,preprocessingDetails{p}]=seeg_preprocess_signal(bipolar,nativeFs,opts);
+    if abs(processedFs-fs)>1e-9, error('seeg:SampleRate','Unexpected preprocessing sample rate.'); end
+    if opts.EnableHFB
+        % Filtering and Hilbert envelopes use the continuous preprocessed
+        % signal; only the requested run is retained and mean-normalized.
+        firstRun=ceil((analysisStart-reader.StartSeconds)*fs-1e-9)+1;
+        lastRun=ceil((analysisEnd-reader.StartSeconds)*fs-1e-9);
+        extractionStatus="ok"; extractionMessage="";
+        try
+            hfb=seeg_hfb_envelope(bipolar,fs,[firstRun lastRun]);
+        catch exception
+            if ~ismember(string(exception.identifier),["seeg:HFBZeroSignal","seeg:HFBEmptyBand"])
+                rethrow(exception);
+            end
+            % A failed band normalization excludes this pair from HFB
+            % testing, without removing its valid PSD results or other pairs.
+            extractionStatus=string(exception.identifier);
+            extractionMessage=string(exception.message);
+            hfb=struct('SampleRate_Hz',fs,'FirstSample',firstRun, ...
+                'Amplitude_uV',nan(lastRun-firstRun+1,1), ...
+                'NormalizedEnvelope',nan(lastRun-firstRun+1,1), ...
+                'BandEdges_Hz',[70 90;90 110;110 130;130 150;150 170], ...
+                'BandMeanEnvelope_uV',nan(1,5),'Scale_uV',NaN, ...
+                'FIRCoefficients',nan(139,5), ...
+                'Method',struct('ExtractionStatus',extractionStatus,'Message',extractionMessage));
+        end
+        runStart=reader.StartSeconds+(hfb.FirstSample-1)/fs;
+        hfbStats=seeg_hfb_statistics(hfb.Amplitude_uV,fs,runStart, ...
+            hfbTriggers.Onset_s,hfbTriggers.TriggerIndex,opts.HFBFDRAlpha);
+        hfbSummaries{p}=struct2table(hfbStats.Summary);
+        hfbSummaries{p}.ExtractionStatus=extractionStatus;
+        hfbSummaries{p}.ExtractionMessage=extractionMessage;
+        hfbSummaries{p}.WholeTaskMean_uV=mean(hfb.Amplitude_uV);
+        wholeTaskMeanZ=NaN;
+        hfbZScore=nan(size(hfb.Amplitude_uV));
+        if isfinite(hfbStats.Summary.BaselineMean_uV) && ...
+                isfinite(hfbStats.Summary.BaselineSD_uV) && hfbStats.Summary.BaselineSD_uV>0
+            hfbZScore=(hfb.Amplitude_uV-hfbStats.Summary.BaselineMean_uV)/hfbStats.Summary.BaselineSD_uV;
+            wholeTaskMeanZ=mean(hfbZScore);
+        end
+        hfbSummaries{p}.WholeTaskMeanZ=wholeTaskMeanZ;
+        hfbSummaries{p}.ElectrodePair=pairs.ElectrodePair(p);
+        hfbSummaries{p}=movevars(hfbSummaries{p},'ElectrodePair','Before',1);
+        trialTable=hfbStats.Trials;
+        trialTable.AlignmentOffset_s=trialTable.AlignedTriggerTime_s-trialTable.TriggerTime_s;
+        trialTable.BeforeStart_s=trialTable.AlignedTriggerTime_s-.4;
+        trialTable.BeforeEndExclusive_s=trialTable.AlignedTriggerTime_s;
+        trialTable.AfterStart_s=trialTable.AlignedTriggerTime_s;
+        trialTable.AfterEndExclusive_s=trialTable.AlignedTriggerTime_s+.8;
+        trialTable.ElectrodePair=repmat(pairs.ElectrodePair(p),height(trialTable),1);
+        hfbTrials{p}=movevars(trialTable,'ElectrodePair','Before',1);
+        hfbSeries{p}=struct('ElectrodePair',pairs.ElectrodePair(p), ...
+            'Amplitude_uV',hfb.Amplitude_uV,'NormalizedEnvelope',hfb.NormalizedEnvelope, ...
+            'ZScore',hfbZScore, ...
+            'TimeOrigin_s',runStart,'SampleRate_Hz',fs,'FirstSample',hfb.FirstSample, ...
+            'EndExclusive_s',runStart+numel(hfb.Amplitude_uV)/fs, ...
+            'BandEdges_Hz',hfb.BandEdges_Hz,'BandMeanEnvelope_uV',hfb.BandMeanEnvelope_uV, ...
+            'Scale_uV',hfb.Scale_uV,'FIRCoefficients',hfb.FIRCoefficients, ...
+            'BaselineMean_uV',hfbStats.Summary.BaselineMean_uV, ...
+            'BaselineSD_uV',hfbStats.Summary.BaselineSD_uV,'Method',hfb.Method, ...
+            'ExtractionStatus',extractionStatus,'ExtractionMessage',extractionMessage);
+        clear hfb hfbStats trialTable hfbZScore
+    end
     win = hann(n,'periodic');
     frequency = (0:floor(n/2))' * fs/n;
     band = frequency >= opts.FrequencyBand(1)-1e-9 & frequency <= opts.FrequencyBand(2)+1e-9;
@@ -208,13 +307,15 @@ for p = 1:nPairs
     before = nan(numel(f),nTriggers); after = before;
     if normalize
         fullBefore = nan(numel(frequency),nTriggers); fullAfter = fullBefore;
-        baselineSignal = intervalSignal(bipolar,opts.BaselineIntervalSeconds,fs,reader.StartSeconds);
-        if mod(numel(baselineSignal),n)~=0
-            error('seeg:BaselineInterval','Baseline must contain an exact number of complete 500 ms epochs.');
+        if opts.NormalizationBaseline=="fixed"
+            baselineSignal = intervalSignal(bipolar,opts.BaselineIntervalSeconds,fs,reader.StartSeconds);
+            if mod(numel(baselineSignal),n)~=0
+                error('seeg:BaselineInterval','Baseline must contain an exact number of complete 500 ms epochs.');
+            end
+            baselineEpochs = reshape(baselineSignal,n,[]);
+            baselineEpochPSD = periodogram(baselineEpochs-mean(baselineEpochs,1),win,n,fs,'onesided','psd');
+            baselinePSD = mean(baselineEpochPSD,2);
         end
-        baselineEpochs = reshape(baselineSignal,n,[]);
-        baselineEpochPSD = periodogram(baselineEpochs-mean(baselineEpochs,1),win,n,fs,'onesided','psd');
-        baselinePSD = mean(baselineEpochPSD,2);
     end
     for t = 1:nTriggers
         row = (p-1)*nTriggers+t;
@@ -234,7 +335,8 @@ for p = 1:nPairs
         status(row) = "ok";
         % Informational flag: continuous zero-phase filtering can have
         % boundary transients. No time-domain artifact rejection is claimed.
-        edgeFlag(row) = sample0-n < 2*fs || numel(bipolar)-(sample0+n) < 2*fs;
+        edgeSeconds=preprocessingDetails{p}.EdgeFlagSeconds;
+        edgeFlag(row) = sample0-n < edgeSeconds*fs || numel(bipolar)-(sample0+n) < edgeSeconds*fs;
     end
     rows = (p-1)*nTriggers+(1:nTriggers);
     valid = status(rows) == "ok";
@@ -245,6 +347,10 @@ for p = 1:nPairs
     spectra(p) = struct('ElectrodePair',pairs.ElectrodePair(p),'Frequency_Hz',f, ...
         'BeforePSD_uV2_Hz',before,'AfterPSD_uV2_Hz',after);
     if normalize
+        if opts.NormalizationBaseline=="pretrigger"
+            baselineEpochPSD=fullBefore(:,valid);
+            baselinePSD=mean(baselineEpochPSD,2);
+        end
         normalized = seeg_baseline_normalize(frequency,fullBefore,fullAfter,baselinePSD,opts.NormalizationBands);
         normalized.PerTrigger.ElectrodePair = repmat(pairs.ElectrodePair(p),height(normalized.PerTrigger),1);
         normalized.PerTrigger = movevars(normalized.PerTrigger,'ElectrodePair','Before',1);
@@ -257,6 +363,10 @@ for p = 1:nPairs
         normalized.AfterPSD_uV2_Hz = fullAfter;
         normalized.BaselineEpochPSD_uV2_Hz = baselineEpochPSD;
         normalized.BaselineIntervalSeconds = opts.BaselineIntervalSeconds;
+        normalized.NormalizationBaseline=opts.NormalizationBaseline;
+        if opts.NormalizationBaseline=="pretrigger"
+            normalized.BaselineTriggerIndices=find(valid);
+        end
         if ~isempty(opts.ExperimentAfterIntervalSeconds)
             afterExperiment = intervalSignal(bipolar,opts.ExperimentAfterIntervalSeconds,fs,reader.StartSeconds);
             if numel(afterExperiment)~=numel(baselineSignal)
@@ -286,6 +396,11 @@ for p = 1:nPairs
         normalizedSummary{p}=normalized.Summary;
         normalizedSpectra{p}=normalized;
     end
+    if opts.ComputeWholeTaskPSD
+        [wholeTaskSummaries{p},wholeTaskSpectra{p}]=wholeTaskPSD(bipolar,fs, ...
+            reader.StartSeconds,[analysisStart analysisEnd],frequency,baselinePSD, ...
+            opts.NormalizationBands,pairs.ElectrodePair(p));
+    end
     fprintf('  %3d/%d  %-14s  %d valid triggers\n',p,nPairs,pairs.ElectrodePair(p),nnz(valid));
 end
 
@@ -304,6 +419,32 @@ result.PerTrigger.OriginalTriggerIndex = repmat(triggers.OriginalTriggerIndex,nP
 result.PerTrigger.OtherTriggerWithinWindow = repmat(otherTrigger,nPairs,1);
 result.Summary = [table(pairs.ElectrodePair,validCounts,'VariableNames',{'ElectrodePair','ValidTriggers'}), ...
     array2table(summaryNumeric,'VariableNames',metricNames)];
+if opts.EnableHFB
+    result.HFBSummary=vertcat(hfbSummaries{:});
+    [fdrQ,significant]=seeg_bh_fdr(result.HFBSummary.PValue,opts.HFBFDRAlpha);
+    result.HFBSummary.FDR_QValue=fdrQ;
+    result.HFBSummary.FDRSignificant=significant;
+    direction=repmat("not_tested",nPairs,1);
+    tested=isfinite(result.HFBSummary.PValue);
+    direction(tested)="no_change";
+    direction(tested & result.HFBSummary.MeanChangeZ>0)="increase";
+    direction(tested & result.HFBSummary.MeanChangeZ<0)="decrease";
+    result.HFBSummary.Direction=direction;
+    result.HFBSummary.Activation=significant & direction=="increase";
+    result.HFBSummary.SignificantDecrease=significant & direction=="decrease";
+    result.HFBSummary.FDRIncluded=tested;
+    response=repmat("not_tested",nPairs,1);
+    response(tested)="not_significant";
+    response(result.HFBSummary.Activation)="significant_increase";
+    response(result.HFBSummary.SignificantDecrease)="significant_decrease";
+    result.HFBSummary.TaskResponse=response;
+    result.HFBPerTrigger=vertcat(hfbTrials{:});
+    result.HFBTimeSeries=vertcat(hfbSeries{:});
+    result.HFBTriggers=hfbTriggers;
+    hfbColumns=result.HFBSummary(:,2:end);
+    hfbColumns.Properties.VariableNames=cellstr("HFB"+string(hfbColumns.Properties.VariableNames));
+    result.Summary=[result.Summary hfbColumns];
+end
 result.Triggers = triggers;
 result.AllTriggers = allTriggers;
 result.AnalysisInterval = struct('StartSeconds',analysisStart,'EndSeconds',analysisEnd, ...
@@ -312,10 +453,18 @@ result.AnalysisInterval = struct('StartSeconds',analysisStart,'EndSeconds',analy
 result.Channels = channels;
 result.Pairs = pairs;
 result.Spectra = spectra;
+result.Preprocessing=vertcat(preprocessingDetails{:});
+result.LineNoiseQC=lineNoiseQC;
+result.LineNoiseDetails=lineNoiseDetails;
+result.RejectedContacts=rejectedContacts;
 if normalize
     result.NormalizedPerTrigger = vertcat(normalizedTrials{:});
     result.NormalizedSummary = vertcat(normalizedSummary{:});
     result.NormalizedSpectra = vertcat(normalizedSpectra{:});
+end
+if opts.ComputeWholeTaskPSD
+    result.WholeTaskSummary=vertcat(wholeTaskSummaries{:});
+    result.WholeTaskSpectra=vertcat(wholeTaskSpectra{:});
 end
 result.Options = opts;
 result.OutputXlsx = outputXlsx;
@@ -356,14 +505,25 @@ staging = string(tempname(outFolder)) + ".xlsx";
 cleanup = onCleanup(@() removeStaging(staging));
 writecell(wide,staging,'Sheet','PeaksByTrigger','UseExcel',false);
 writecell(summaryDisplay,staging,'Sheet','Summary','UseExcel',false);
+if opts.EnableHFB
+    writetable(hfbColumns,staging,'Sheet','Summary','Range','D1','UseExcel',false);
+    writetable(result.HFBSummary,staging,'Sheet','HFBSummary','UseExcel',false);
+    writetable(result.HFBPerTrigger,staging,'Sheet','HFBTrials','UseExcel',false);
+end
 writetable(result.PerTrigger,staging,'Sheet','NumericResults','UseExcel',false);
 writetable(result.Summary,staging,'Sheet','SummaryNumeric','UseExcel',false);
 writetable(result.Triggers,staging,'Sheet','Triggers','UseExcel',false);
 writetable(result.Channels,staging,'Sheet','Channels','UseExcel',false);
 writetable(result.Settings,staging,'Sheet','Settings','UseExcel',false);
+if ~isempty(result.LineNoiseQC)
+    writetable(result.LineNoiseQC,staging,'Sheet','LineNoiseQC','UseExcel',false);
+end
 if normalize
     writetable(result.NormalizedPerTrigger,staging,'Sheet','NormalizedPerTrigger','UseExcel',false);
     writetable(result.NormalizedSummary,staging,'Sheet','NormalizedSummary','UseExcel',false);
+end
+if opts.ComputeWholeTaskPSD
+    writetable(result.WholeTaskSummary,staging,'Sheet','WholeTaskSummary','UseExcel',false);
 end
 if opts.SaveMat, save(matPath,'result','-v7.3'); end
 movefile(staging,outputXlsx);
@@ -380,7 +540,12 @@ opts = struct('TriggerChannel',"DC1",'TriggerPolarity',"positive", ...
     'ElectrodeLabels',strings(0,1),'ExcludeLabels',strings(0,1),'SaveMat',true, ...
     'WriteWorkbook',true,'FrequencyBand',[80 150], ...
     'NormalizationBands',zeros(0,2),'BaselineIntervalSeconds',[], ...
-    'ExperimentAfterIntervalSeconds',[]);
+    'NormalizationBaseline',"fixed", ...
+    'ExperimentAfterIntervalSeconds',[], ...
+    'PreprocessingProfile',"legacy",'PythonExecutable',"python", ...
+    'PeakQ',30,'NotchQ',30,'BandpassOrder',4, ...
+    'TargetSampleRate',400,'BandpassHz',[0.5 195], ...
+    'EnableHFB',false,'HFBFDRAlpha',.05,'ComputeWholeTaskPSD',false);
 if ~isstruct(provided) || ~isscalar(provided), error('seeg:Options','opts must be a scalar struct.'); end
 names = fieldnames(provided);
 for i = 1:numel(names)
@@ -407,12 +572,18 @@ for name = ["TriggerThreshold","TriggerResetThreshold"]
 end
 validateattributes(opts.SaveMat,{'logical'},{'scalar'});
 validateattributes(opts.WriteWorkbook,{'logical'},{'scalar'});
+validateattributes(opts.EnableHFB,{'logical'},{'scalar'});
+validateattributes(opts.ComputeWholeTaskPSD,{'logical'},{'scalar'});
+validateattributes(opts.HFBFDRAlpha,{'numeric'},{'scalar','real','finite','>',0,'<',1});
 validateattributes(opts.FrequencyBand,{'numeric'},{'vector','numel',2,'real','finite','nonnegative'});
 opts.FrequencyBand=double(opts.FrequencyBand(:)');
 if opts.FrequencyBand(1)>=opts.FrequencyBand(2), error('seeg:FrequencyBand','FrequencyBand must be increasing.'); end
 validateattributes(opts.NormalizationBands,{'numeric'},{'2d','ncols',2,'real','finite','nonnegative'});
 if any(opts.NormalizationBands(:,1)>=opts.NormalizationBands(:,2))
     error('seeg:NormalizationBand','Normalization bands must have increasing limits.');
+end
+if opts.ComputeWholeTaskPSD && isempty(opts.NormalizationBands)
+    error('seeg:WholeTaskBands','ComputeWholeTaskPSD requires nonempty NormalizationBands.');
 end
 for name=["BaselineIntervalSeconds","ExperimentAfterIntervalSeconds"]
     value=opts.(name);
@@ -422,8 +593,15 @@ for name=["BaselineIntervalSeconds","ExperimentAfterIntervalSeconds"]
         if value(1)>=value(2), error('seeg:BaselineInterval','Intervals must have increasing limits.'); end
     end
 end
-if ~isempty(opts.NormalizationBands) && isempty(opts.BaselineIntervalSeconds)
+opts.NormalizationBaseline=lower(string(opts.NormalizationBaseline));
+if ~isscalar(opts.NormalizationBaseline) || ~ismember(opts.NormalizationBaseline,["fixed","pretrigger"])
+    error('seeg:BaselineMode','NormalizationBaseline must be fixed or pretrigger.');
+end
+if ~isempty(opts.NormalizationBands) && opts.NormalizationBaseline=="fixed" && isempty(opts.BaselineIntervalSeconds)
     error('seeg:BaselineInterval','NormalizationBands requires BaselineIntervalSeconds.');
+end
+if opts.NormalizationBaseline=="pretrigger" && (~isempty(opts.BaselineIntervalSeconds)||~isempty(opts.ExperimentAfterIntervalSeconds))
+    error('seeg:BaselineInterval','Pretrigger normalization uses selected pre-trigger windows; fixed/after-experiment intervals must be empty.');
 end
 if isempty(opts.NormalizationBands) && (~isempty(opts.BaselineIntervalSeconds)||~isempty(opts.ExperimentAfterIntervalSeconds))
     error('seeg:NormalizationBand','Baseline/experiment intervals require NormalizationBands.');
@@ -431,6 +609,33 @@ end
 opts.ShaftNames = string(opts.ShaftNames(:));
 opts.ElectrodeLabels = string(opts.ElectrodeLabels(:));
 opts.ExcludeLabels = string(opts.ExcludeLabels(:));
+opts.PreprocessingProfile=lower(string(opts.PreprocessingProfile));
+opts.PythonExecutable=string(opts.PythonExecutable);
+if ~isscalar(opts.PreprocessingProfile) || ~ismember(opts.PreprocessingProfile,["legacy","screen_resample"])
+    error('seeg:PreprocessingProfile','Choose legacy or screen_resample.');
+end
+if ~isscalar(opts.PythonExecutable) || strlength(opts.PythonExecutable)==0
+    error('seeg:PythonExecutable','PythonExecutable must name a Python interpreter, without arguments.');
+end
+for name=["PeakQ","NotchQ","TargetSampleRate"]
+    validateattributes(opts.(name),{'numeric'},{'scalar','real','finite','positive'});
+end
+validateattributes(opts.BandpassOrder,{'numeric'},{'scalar','integer','positive'});
+validateattributes(opts.BandpassHz,{'numeric'},{'vector','numel',2,'real','finite','positive'});
+opts.BandpassHz=double(opts.BandpassHz(:)');
+if opts.PreprocessingProfile=="screen_resample"
+    if opts.BandpassHz(1)>=opts.BandpassHz(2) || opts.BandpassHz(2)>=opts.TargetSampleRate/2
+        error('seeg:PreprocessingBand','Bandpass must satisfy 0 < low < high < output Nyquist.');
+    end
+    analysisBands=[opts.FrequencyBand;opts.NormalizationBands];
+    if opts.EnableHFB, analysisBands=[analysisBands;70 170]; end
+    if any(analysisBands(:,1)<opts.BandpassHz(1)-1e-9) || any(analysisBands(:,2)>opts.BandpassHz(2)+1e-9)
+        error('seeg:PreprocessingBand','Requested analysis bands must lie within the new bandpass; 150-256 Hz cannot use the 195 Hz cutoff.');
+    end
+    if abs(0.5*opts.TargetSampleRate-round(0.5*opts.TargetSampleRate))>1e-9
+        error('seeg:EpochSamples','Output rate must represent an exact 500 ms window.');
+    end
+end
 end
 
 function [pairs,channels] = makePairs(labels,fs,units,triggerIndex,opts)
@@ -656,12 +861,58 @@ items = {
     'EDF reference','https://www.mathworks.com/help/signal/ref/edfread.html';
     'PSD reference','https://www.mathworks.com/help/signal/ref/periodogram.html';
     'Filter reference','https://www.mathworks.com/help/signal/ref/filtfilt.html'};
+if result.Options.PreprocessingProfile=="screen_resample"
+    index=strcmp(items(:,1),'Filter');
+    items{index,2}=sprintf('Anti-alias MATLAB resample to %g Hz; continuous zero-phase Butterworth %g-%g Hz prototype order %d; second-order harmonic notches Q=%g applied forward/reverse.', ...
+        result.Options.TargetSampleRate,result.Options.BandpassHz,result.Options.BandpassOrder,result.Options.NotchQ);
+    index=strcmp(items(:,1),'Mains harmonics');
+    items{index,2}=sprintf('50 Hz harmonics strictly below output Nyquist are notched: %s Hz. Attenuated bins remain in PSD and normalized summaries.',mat2str(result.Preprocessing(1).NotchFrequencies_Hz));
+    index=strcmp(items(:,1),'Artifact handling');
+    items{index,2}='Automatic monopolar line-noise contact exclusion only; no automatic epileptic, resected-tissue or transient-artifact classification. Supply known exclusions manually. Zero-phase filtering can spread transients.';
+    items=[items;{
+        'Preprocessing profile','screen_resample (opt-in; legacy remains the default)';
+        'Line-noise metric','Mean absolute amplitude of a separate native-rate, one-pass causal, second-order 50 Hz SciPy iirpeak output; uV.';
+        'Peak quality factor Q',sprintf('%g (explicit default; not specified in supplied paper passage)',result.Options.PeakQ);
+        'Line-noise threshold','median(X) + 10*mean(abs(X-mean(X))), where X pools all rectified selected-contact QC samples; mean absolute deviation, not median absolute deviation.';
+        'Line-noise threshold (uV)',sprintf('%.12g',result.LineNoiseDetails.threshold_uV);
+        'Automatically rejected contacts',char(strjoin(result.RejectedContacts,', '));
+        'Clinical/manual exclusions',char(strjoin(result.Options.ExcludeLabels,', '));
+        'Analysis filter assumptions','Butterworth prototype order 4 and peak/notch Q=30 are configurable defaults unless explicitly changed; these details were absent from the supplied passage.';
+        'Reference after rejection','Adjacent bipolar pairs only. Any pair using an excluded contact is removed; no gap bridging.';
+        'Trigger clock','DC pulse detection remains at the original sample rate without signal preprocessing. Epochs align to the first output-rate sample at/after native onset.';
+        'Resampling implementation','MATLAB resample uses its anti-alias FIR; preserve the EDF time origin. It is not claimed to be sample-for-sample identical to scipy.signal.resample_poly.';
+        'Band-edge bins','At 400 Hz, 500 ms epochs use 200 samples and 2 Hz bins. A 150-195 Hz request evaluates 150,152,...,194 Hz (23 bins), without zero padding.';
+        'Near-recording-edge flag','10 seconds for this 0.5 Hz profile; conservative informational allowance, not a guarantee that all transients have ended.'}];
+end
+if result.Options.EnableHFB
+    index=strcmp(items(:,1),'Interpretation');
+    items{index,2}='PSD peak/band-power changes remain descriptive. HFB task responsiveness uses a paired two-sided trial test with within-subject/run Benjamini-Hochberg correction; activation requires a significant increase, while a significant decrease is reported separately.';
+    items=[items;{
+        'HFB frequency bands','70-90, 90-110, 110-130, 130-150, 150-170 Hz (five contiguous 20 Hz bands).';
+        'HFB extraction','Order-138 Hamming FIR in each band; centered one-pass symmetric zero-phase convolution with reflection context, followed by abs(Hilbert(filtered signal)). Continuous recording is processed before run cropping. See HFBTimeSeries.Method for exact padding details.';
+        'HFB run mean normalization','Divide each band envelope by its own mean over the selected run, average the five normalized envelopes, then multiply by the mean of the five band means to restore uV amplitude. This is envelope normalization, separate from per-frequency PSD baseline ratios.';
+        'HFB envelope outputs','HFBTimeSeries retains run-only Amplitude_uV, dimensionless NormalizedEnvelope and baseline-standardized ZScore plus TimeOrigin_s and SampleRate_Hz in the MAT file. NormalizedEnvelope has run mean 1; it is not a pre-trigger baseline ratio. ZScore uses the pooled pre-trigger mean and sample SD; undefined baseline SD gives NaN.';
+        'HFB trigger candidates',sprintf('%d native DC onsets inside the selected run, independent of PSD trigger eligibility. TriggerIndex retains its full-recording index.',height(result.HFBTriggers));
+        'HFB trial windows','[-0.4,0) baseline and [0,0.8) post-trigger seconds, aligned to the first output sample at/after the native onset. Only complete paired windows contribute; all candidates and exclusion reasons remain in HFBTrials.';
+        'HFB baseline z scoring','For each pair, pool sample values from the complete trials'' 400 ms baseline windows, estimate their mean and sample standard deviation, then apply that same z transform to baseline/post windows before taking trial means.';
+        'HFB statistical test','Paired two-sided t test on each complete trial''s post-minus-baseline mean z value. The independent observations are paired trial means, not individual time samples. Undefined tests have NaN p and are not FDR tested.';
+        'HFB FDR method',sprintf('Benjamini-Hochberg at alpha %.6g over all %d finite pair p values in this subject/run; %d pairs have undefined tests and are excluded from that family.',result.Options.HFBFDRAlpha,nnz(result.HFBSummary.FDRIncluded),nnz(~result.HFBSummary.FDRIncluded));
+        'HFB activation rule','Activation=true requires FDRSignificant=true and MeanChangeZ>0. Significant decreases are task-responsive decreases, not high-gamma activations.';
+        'HFB filter limitations','Zero-phase preprocessing and HFB FIR filtering use samples on both sides of onset. Harmonic notch attenuation remains in the envelopes; the method does not automatically remove epileptiform or other transient artifacts.'}];
+end
 if ~isempty(result.Options.NormalizationBands)
+    baselineEstimator='Arithmetic mean of nonoverlapping 500 ms mean-removed periodic Hann PSDs in the fixed interval, independently per frequency (2 Hz grid).';
+    normalizationDescription='Per-frequency fixed-baseline power ratio P(f)/B(f), dimensionless. 1 equals baseline power.';
+    if result.Options.NormalizationBaseline=="pretrigger"
+        baselineEstimator='Arithmetic mean of the complete selected 500 ms pre-trigger PSDs independently per frequency. Only pair/triggers with complete before/after windows contribute; the same B(f) divides every observation.';
+        normalizationDescription='Per-frequency P(f)/B(f), where B(f) is the pooled pre-trigger baseline. Mean pre-trigger ratios equal 1 on valid frequency bins; individual trials vary.';
+    end
     normalizationItems={
-        'Normalization','Per-frequency fixed-baseline power ratio P(f)/B(f), dimensionless. 1 equals baseline power.';
+        'Normalization',normalizationDescription;
+        'Normalization baseline mode',char(result.Options.NormalizationBaseline);
         'Normalization bands (Hz)',mat2str(result.Options.NormalizationBands);
         'Fixed baseline interval (s)',mat2str(result.Options.BaselineIntervalSeconds);
-        'Baseline estimator','Arithmetic mean of nonoverlapping 500 ms mean-removed periodic Hann PSDs in the fixed interval, independently per frequency (2 Hz grid).';
+        'Baseline estimator',baselineEstimator;
         'Normalization order','Divide each frequency bin by B(f) before averaging frequencies or epochs. Summary peak is the peak of the mean normalized spectrum.';
         'Normalized experiment interval (s)',mat2str(result.Options.ExperimentAfterIntervalSeconds);
         'Normalized experiment estimator','Same 500 ms PSD estimator and same B(f) as triggers; average ratios across all nonoverlapping epochs and frequency bins.';
@@ -670,7 +921,62 @@ if ~isempty(result.Options.NormalizationBands)
         'Normalized Nyquist endpoint','An upper band limit equal to Nyquist is permitted. The one-sided periodogram does not double the Nyquist bin.'};
     items=[items;normalizationItems];
 end
+if result.Options.ComputeWholeTaskPSD
+    items=[items;{
+        'Whole-task PSD coverage','500 ms mean-removed periodic Hann periodograms, 2 Hz bins. ceil(runSamples/epochSamples) starts are evenly distributed from the first run sample to the final complete window; windows cover every run sample and can overlap slightly.';
+        'Whole-task PSD averaging','Arithmetic mean of the equally weighted window PSDs independently per frequency. Divide each mean frequency PSD by the same trigger-normalization baseline B(f), then calculate band mean and peak. These PSD ratios differ from HFB envelope run-mean normalization.';
+        'Whole-task PSD output','WholeTaskSummary contains raw PSD and normalized ratio band metrics; WholeTaskSpectra stores mean spectra and exact window start/end times. No incomplete final window is silently dropped.'}];
+end
 tableOut = cell2table(items,'VariableNames',{'Setting','Value'});
+end
+
+function [summary,spectrum]=wholeTaskPSD(bipolar,fs,startSeconds,interval,frequency,baselinePSD,bands,pair)
+% Equally weighted 500 ms periodograms. Evenly distribute starts so the
+% first and last windows reach both run boundaries with no uncovered samples.
+first=ceil((interval(1)-startSeconds)*fs-1e-9)+1;
+last=ceil((interval(2)-startSeconds)*fs-1e-9);
+n=round(.5*fs); runSamples=last-first+1;
+if first<1 || last>numel(bipolar) || runSamples<n
+    error('seeg:WholeTaskInterval','Whole-task PSD requires at least 500 ms fully inside the recording.');
+end
+count=ceil(runSamples/n);
+starts=round(linspace(first,last-n+1,count))';
+win=hann(n,'periodic'); meanPSD=zeros(numel(frequency),1);
+for k=1:count
+    epoch=bipolar(starts(k):starts(k)+n-1);
+    meanPSD=meanPSD+periodogram(epoch-mean(epoch),win,n,fs,'onesided','psd')/count;
+end
+ratio=nan(size(meanPSD));
+valid=isfinite(baselinePSD)&baselinePSD>0&isfinite(meanPSD)&meanPSD>=0;
+ratio(valid)=meanPSD(valid)./baselinePSD(valid);
+ratio(~isfinite(ratio))=NaN;
+values=nan(size(bands,1),9);
+for k=1:size(bands,1)
+    mask=frequency>=bands(k,1)-1e-9 & frequency<=bands(k,2)+1e-9;
+    f=frequency(mask); raw=meanPSD(mask); normalized=ratio(mask);
+    [peak,index]=max(raw); peakFrequency=f(index);
+    if peak==0, peakFrequency=NaN; end
+    good=isfinite(normalized); meanRatio=NaN; peakRatio=NaN; peakRatioFrequency=NaN;
+    if any(good)
+        normalized=normalized(good); normalizedFrequency=f(good);
+        meanRatio=mean(normalized); [peakRatio,index]=max(normalized);
+        peakRatioFrequency=normalizedFrequency(index);
+        if peakRatio==0, peakRatioFrequency=NaN; end
+    end
+    values(k,:)=[mean(raw),peak,peakFrequency,meanRatio,peakRatio, ...
+        peakRatioFrequency,nnz(good),nnz(mask),count];
+end
+summary=[table(repmat(pair,size(bands,1),1),'VariableNames',{'ElectrodePair'}), ...
+    array2table(bands,'VariableNames',{'BandLow_Hz','BandHigh_Hz'}), ...
+    array2table(values,'VariableNames',{'MeanPSD_uV2_Hz','PeakPSD_uV2_Hz', ...
+    'PeakFrequency_Hz','MeanRatio','PeakRatio','PeakRatioFrequency_Hz', ...
+    'ValidFrequencyBins','TotalFrequencyBins','WindowCount'})];
+spectrum=struct('ElectrodePair',pair,'Frequency_Hz',frequency, ...
+    'MeanPSD_uV2_Hz',meanPSD,'MeanRatio',ratio,'BaselinePSD_uV2_Hz',baselinePSD, ...
+    'WindowStart_s',startSeconds+(starts-1)/fs, ...
+    'WindowEndExclusive_s',startSeconds+(starts-1+n)/fs, ...
+    'SampleRate_Hz',fs,'FirstSample',first,'LastSample',last, ...
+    'WindowSamples',n,'WindowCount',count);
 end
 
 function signal=intervalSignal(bipolar,interval,fs,startSeconds)
@@ -685,4 +991,61 @@ end
 
 function removeStaging(path)
 if isfile(path), delete(path); end
+end
+
+function [qcTable,details]=screenLineNoise(edfPath,selectedLabels,opts)
+% Invoke the exact SciPy QC branch while keeping raw DC and signals intact.
+helper=fullfile(fileparts(fileparts(mfilename('fullpath'))),'line_noise_qc_edf.py');
+if ~isfile(helper), error('seeg:LineNoiseQC','Python QC helper is missing: %s',helper); end
+workDir=tempname; mkdir(workDir);
+requestPath=fullfile(workDir,'request.json'); outputPath=fullfile(workDir,'result.json');
+cleanup=onCleanup(@() cleanupQC(requestPath,outputPath,workDir));
+request=struct('edf_path',char(edfPath),'labels',{cellstr(selectedLabels)}, ...
+    'peak_q',opts.PeakQ,'peak_mode','causal','deviation','mean_about_mean','threshold_multiplier',10);
+fid=fopen(requestPath,'w','n','UTF-8');
+if fid<0, error('seeg:LineNoiseQC','Cannot create QC request.'); end
+fprintf(fid,'%s',jsonencode(request)); fclose(fid);
+command=sprintf('%s %s --request %s --output %s', ...
+    shellQuote(opts.PythonExecutable),shellQuote(helper),shellQuote(requestPath),shellQuote(outputPath));
+[status,message]=system(command);
+if status~=0 || ~isfile(outputPath)
+    error('seeg:LineNoiseQC','Python line-noise screening failed. Python needs NumPy and SciPy. %s',message);
+end
+details=jsondecode(fileread(outputPath));
+if ~isfield(details,'channels') || ~isfield(details,'threshold_uV') || ...
+        ~isscalar(details.threshold_uV) || ~isfinite(details.threshold_uV) || details.threshold_uV<0
+    error('seeg:LineNoiseQC','QC output has an invalid threshold or channel list.');
+end
+records=details.channels;
+if numel(records)~=numel(selectedLabels), error('seeg:LineNoiseQC','QC channel count does not match requested contacts.'); end
+names=string({records.label})'; metrics=double([records.metric_uV])'; rejected=logical([records.rejected])';
+if numel(unique(names))~=numel(names) || ~isequal(sort(names),sort(selectedLabels)) || any(~isfinite(metrics)|metrics<0)
+    error('seeg:LineNoiseQC','QC output does not match requested contact labels or finite metrics.');
+end
+if any(rejected~=(metrics>details.threshold_uV))
+    error('seeg:LineNoiseQC','QC rejection flags disagree with the threshold.');
+end
+reason=repmat("retained",numel(names),1); reason(rejected)="excessive_line_noise";
+qcTable=table(names,metrics,repmat(details.threshold_uV,numel(names),1),rejected,reason, ...
+    'VariableNames',{'EDFLabel','LineNoiseMetric_uV','Threshold_uV','Rejected','Reason'});
+clear cleanup
+end
+
+function quoted=shellQuote(value)
+% Arguments are paths, never shell snippets or interpreter flags.
+value=char(string(value));
+if ispc
+    if ~isempty(regexp(value,'["\r\n%&|<>^]','once'))
+        error('seeg:PythonExecutable','Shell-special characters are not supported in interpreter/helper paths.');
+    end
+    quoted=['"' value '"'];
+else
+    quoted=['''' strrep(value,'''','''"''"''') ''''];
+end
+end
+
+function cleanupQC(requestPath,outputPath,workDir)
+if isfile(requestPath), delete(requestPath); end
+if isfile(outputPath), delete(outputPath); end
+if isfolder(workDir), rmdir(workDir); end
 end

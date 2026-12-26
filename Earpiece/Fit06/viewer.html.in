@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EEG 06 · Right ear · Geometric fit</title>
+<style>
+  :root {
+    font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
+    color-scheme: dark;
+    --ink: #fbf8f2;
+    --muted: #bdc6cf;
+    --teal: #aae0d8;
+    --line: #ffffff21;
+    --pad: clamp(14px, 3.4vw, 60px);
+  }
+  * { box-sizing: border-box }
+  body {
+    margin: 0; height: 100vh; height: 100dvh; min-height: 300px;
+    color: var(--ink);
+    background: radial-gradient(ellipse at 49% 43%, #434f5a, #25303b 55%, #151d26 100%);
+    display: grid; grid-template: auto minmax(0,1fr) auto auto / minmax(0,1fr);
+  }
+  header, .controls, footer { padding-inline: var(--pad) }
+  header, .title, .buttons, .cluster, .opacity, footer { display: flex; align-items: center; gap: 14px }
+  header { padding-block: clamp(10px, 2.2vh, 24px); justify-content: space-between }
+  .title { flex-wrap: wrap; row-gap: 1px }
+  h1 { font-size: 20px; letter-spacing: -.02em; font-weight: 650; margin: 0 }
+  .title span { font-size: 14px; color: #dae0e7; padding-left: 14px; border-left: 1px solid #ffffff38 }
+  main { position: relative; min-width: 0; min-height: 0 }
+  canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none }
+  canvas:active { cursor: grabbing }
+  button { cursor: pointer; border: 0; border-radius: 999px; font: inherit; color: inherit; background: transparent }
+  button:hover { background: #ffffff13 }
+  button:active { background: #ffffff26 }
+  button, a, input { -webkit-tap-highlight-color: transparent }
+  :focus-visible { outline: 2px solid var(--teal); outline-offset: 3px }
+  canvas:focus-visible { outline-offset: -4px }
+  .cluster {
+    gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 999px;
+    background: #111920ba; box-shadow: 0 2px 12px #030a1217;
+  }
+  .cluster button { font-size: 13px; font-weight: 550; height: 34px; min-width: 66px; padding: 0 15px; white-space: nowrap }
+  button[aria-pressed="true"] { color: #102028; background: #f1ede6 }
+  #mode button[aria-pressed="true"] { background: var(--teal) }
+  button.round { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--line); flex-shrink: 0 }
+  .controls {
+    display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px;
+    align-items: center; padding-block: 12px 16px;
+  }
+  .opacity { gap: 10px; font-size: 13px; transition: opacity .12s linear }
+  .opacity:has(input:disabled) { opacity: .48 }
+  input[type=range] { max-width: 11vw; height: 32px; accent-color: var(--teal); cursor: pointer; margin: 0 }
+  input:disabled { cursor: default }
+  output { min-width: 36px; color: var(--teal); font-variant-numeric: tabular-nums; text-align: right }
+  .zoom { display: flex; gap: 6px; align-items: center; justify-self: end }
+  .ruler { margin-right: 15px; font-size: 12px; text-align: center; color: #dbe1e6; font-variant-numeric: tabular-nums; white-space: nowrap }
+  #scale { display: block; margin: 3px auto; height: 6px; border: 1px solid #dbe1e6; border-top: 0 }
+  #message { margin: 0; position: absolute; inset: 45% 12% auto; text-align: center; color: var(--ink) }
+  footer {
+    padding-block: 12px 15px; border-top: 1px solid var(--line); font-size: 12px;
+    justify-content: space-between; color: var(--muted); flex-wrap: wrap; row-gap: 4px;
+  }
+  a { color: #d8dfe6; text-decoration-color: #d8dfe677; text-underline-offset: 3px }
+  a:hover { color: var(--teal) }
+  .touch { display: none }
+  @media (pointer:coarse) { .mouse { display: none } .touch { display: inline } }
+  @media (max-width: 1010px) {
+    .hint { display: none }
+    .opacity { gap: 6px }
+    .cluster button { min-width: 54px; padding-inline: 12px }
+    .controls { grid-template-columns: auto 1fr auto; justify-items: center }
+    .zoom { justify-self: end }
+  }
+  @media (max-width: 775px) {
+    .ruler { margin-right: 7px }
+    .title { flex-direction: column; align-items: start }
+    .title span { padding: 0; border: 0; font-size: 12px }
+    .controls { grid-template-columns: auto auto; padding-block: 6px 10px; gap: 5px 10px }
+    .opacity { grid-area: 2/1/3/3; justify-self: stretch; justify-content: center; gap: 10px }
+    input[type=range] { max-width: none; width: min(40vw, 230px) }
+    #angles { justify-self: start }
+    footer { font-size: 11px; justify-content: center; padding-block: 9px; text-align: center }
+  }
+  @media (max-width: 500px) {
+    header { display: grid; grid-template-columns: 1fr auto; padding-block: 8px 5px; gap: 5px }
+    .title { flex-direction: row; align-items: center; column-gap: 10px }
+    h1 { font-size: 18px }
+    .buttons { display: contents }
+    #mode { grid-column: 1/-1; grid-row: 2; justify-self: center }
+    #reset { grid-row: 1; grid-column: 2 }
+    #angles button { padding-inline: 9px; min-width: 40px; font-size: 12px }
+    #mode button { height: 32px; min-width: 70px }
+    .ruler { margin: 0 4px 0 0; font-size: 11px }
+    .zoom .round { height: 33px; width: 33px }
+    footer { gap: 3px; font-size: 11px }
+    .controls { column-gap: 5px }
+  }
+  @media (max-width: 355px) {
+    .zoom { gap: 3px }
+    .ruler { display: none }
+    #angles button { padding-inline: 6px }
+  }
+  @media (max-height: 500px) {
+    header, .controls { padding-block: 4px; gap: 3px }
+    footer { padding-block: 3px; font-size: 10px }
+    .cluster { padding: 2px }
+    .cluster button, button.round { height: 30px; font-size: 12px }
+    input[type=range] { height: 23px }
+    .hint { display: none }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="title"><h1>EEG 06</h1><span>Right ear · geometric fit</span></div>
+  <div class="buttons">
+    <div id="mode" class="cluster" role="group" aria-label="Visible geometry">
+      <button data-mode="device" aria-pressed="false">Device</button>
+      <button data-mode="fit" aria-pressed="true">On ear</button>
+      <button data-mode="ear" aria-pressed="false">Ear</button>
+    </div>
+    <button id="reset" class="round" title="Reset all" aria-label="Reset all">
+      <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 4v6h6M4.35 10A8 8 0 1 1 5 16"/>
+      </svg>
+    </button>
+  </div>
+</header>
+<main>
+  <canvas tabindex="0" aria-label="Right ear fit. Drag to orbit, scroll or pinch to zoom and shift-drag to pan. Use arrow keys to rotate, plus and minus to zoom, Home to reset."></canvas>
+  <p id="message" role="status">Loading geometry…</p>
+</main>
+<div class="controls">
+  <label class="opacity" for="opacity">Device opacity
+    <input id="opacity" type="range" min="0" max="100" step="1" value="100">
+    <output id="percent" for="opacity">100%</output>
+  </label>
+  <div id="angles" class="cluster" role="group" aria-label="Viewing angle">
+    <button aria-pressed="true">Side</button>
+    <button aria-pressed="false" aria-label="Three-quarter view">3/4</button>
+    <button aria-pressed="false" title="View the device without the ear">Skin-facing</button>
+  </div>
+  <div class="zoom">
+    <div class="ruler"><span id="length"></span><span id="scale"></span></div>
+    <button id="out" class="round" aria-label="Zoom out" title="Zoom out">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20"><path stroke="currentColor" stroke-width="1.7" stroke-linecap="round" d="M3 10H17"/></svg>
+    </button>
+    <button id="in" class="round" aria-label="Zoom in" title="Zoom in">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20"><path stroke="currentColor" stroke-width="1.7" stroke-linecap="round" d="M3 10H17M10 3V17"/></svg>
+    </button>
+  </div>
+</div>
+<footer>
+  <span>Rigid geometry only</span>
+  <span class="hint"><span class="mouse">Drag to orbit · Scroll to zoom · Shift-drag to pan</span><span class="touch">Drag to orbit · Pinch to zoom</span></span>
+  <span><a href="https://zenodo.org/records/5528766" target="_blank" rel="noopener noreferrer">IHA v1 · Roden &amp; Blau (2021)</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a> · 06 · cropped, scaled and aligned</span>
+</footer>
+<script type="application/octet-stream" id="model">__MODEL_BASE64__</script>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const canvas = document.querySelector("canvas"), message = byId("message");
+const views = Array.from(document.querySelectorAll("#angles button"));
+const modes = Array.from(document.querySelectorAll("#mode button"));
+const opacityControl = byId("opacity");
+const gl = canvas.getContext("webgl2", {alpha: true, antialias: true, premultipliedAlpha: true});
+
+// Read embedded, uncompressed Sculta GLB geometry. Flatten the node transforms once.
+function readModel() {
+  const binary = atob(document.getElementById("model").textContent.trim());
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; ++i) bytes[i] = binary.charCodeAt(i);
+  const data = new DataView(bytes.buffer);
+  if (data.getUint32(0,true) !== 0x46546c67) throw Error("Missing GLB data");
+  const end = 20 + data.getUint32(12,true);
+  const doc = JSON.parse(new TextDecoder().decode(bytes.subarray(20,end)));
+  const constructors = {5120:Int8Array, 5121:Uint8Array, 5122:Int16Array, 5123:Uint16Array, 5125:Uint32Array, 5126:Float32Array};
+  function attribute(id) {
+    const a = doc.accessors[id], view = doc.bufferViews[a.bufferView], C = constructors[a.componentType];
+    const size = {SCALAR:1,VEC2:2,VEC3:3,VEC4:4}[a.type], step = C.BYTES_PER_ELEMENT;
+    const start = end + 8 + (view.byteOffset || 0) + (a.byteOffset || 0);
+    const stride = (view.byteStride || size * step) / step;
+    const raw = new C(bytes.buffer, start, (a.count - 1) * stride + size);
+    if (stride === size && !a.normalized) return raw;
+    const out = new Float32Array(a.count * size);
+    const divisor = a.normalized ? ({5120:127,5121:255,5122:32767,5123:65535}[a.componentType] || 1) : 1;
+    for (let i = 0; i < a.count; i++)
+      for (let k = 0; k < size; k++) out[i*size+k] = raw[i*stride+k] / divisor;
+    return out;
+  }
+  const local = node => {
+    if (node.matrix) return node.matrix;
+    const [x,y,z,w] = node.rotation || [0,0,0,1], [a,b,c] = node.scale || [1,1,1];
+    return [
+      a*(1-2*y*y-2*z*z), a*2*(x*y+w*z), a*2*(x*z-w*y), 0,
+      b*2*(x*y-w*z), b*(1-2*x*x-2*z*z), b*2*(y*z+w*x), 0,
+      c*2*(x*z+w*y), c*2*(y*z-w*x), c*(1-2*x*x-2*y*y), 0,
+      ...(node.translation || [0,0,0]), 1
+    ];
+  };
+  const compose = (a,b) => b.map((_,i) => {
+    const r = i%4, c = i-r;
+    return a[r]*b[c] + a[r+4]*b[c+1] + a[r+8]*b[c+2] + a[r+12]*b[c+3];
+  });
+  const parts = [], lo = [Infinity,Infinity,Infinity], hi = lo.map(x => -x);
+  function visit(id, parent, anatomy=false) {
+    const node = doc.nodes[id], m = compose(parent, local(node));
+    anatomy = anatomy || node.name === 'Anatomy' || doc.meshes[node.mesh]?.name === 'Anatomy';
+    const cross = (i,j) => [m[i+1]*m[j+2]-m[i+2]*m[j+1],m[i+2]*m[j]-m[i]*m[j+2],m[i]*m[j+1]-m[i+1]*m[j]];
+    const nx = cross(4,8), ny = cross(8,0), nz = cross(0,4);
+    for (const p of doc.meshes[node.mesh]?.primitives || []) {
+      const a = p.attributes;
+      const pos = attribute(a.POSITION), norm = a.NORMAL == null ? null : attribute(a.NORMAL);
+      const xyz = new Float32Array(pos.length), normals = new Float32Array(pos.length);
+      const indices = p.indices == null ? Uint32Array.from({length:pos.length/3}, (_,i) => i) : new Uint32Array(attribute(p.indices));
+      for (let i = 0; i < pos.length; i+=3) {
+        for (let k = 0; k < 3; k++) {
+          const v = xyz[i+k] = pos[i]*m[k] + pos[i+1]*m[k+4] + pos[i+2]*m[k+8] + m[k+12];
+          lo[k] = Math.min(lo[k],v); hi[k] = Math.max(hi[k],v);
+          if (norm) normals[i+k] = norm[i]*nx[k] + norm[i+1]*ny[k] + norm[i+2]*nz[k];
+        }
+      }
+      if (!norm) {
+        for (let i = 0; i < indices.length; i+=3) {
+          const a = 3*indices[i], b = 3*indices[i+1], c = 3*indices[i+2];
+          for (let k = 0; k < 3; k++) {
+            const j = (k+1)%3, l = (k+2)%3;
+            const n = (xyz[b+j]-xyz[a+j])*(xyz[c+l]-xyz[a+l]) - (xyz[b+l]-xyz[a+l])*(xyz[c+j]-xyz[a+j]);
+            normals[a+k] += n; normals[b+k] += n; normals[c+k] += n;
+          }
+        }
+      }
+      const mat = doc.materials?.[p.material]?.pbrMetallicRoughness || {};
+      const colors = a.COLOR_0 == null ? null : new Float32Array(attribute(a.COLOR_0));
+      parts.push({anatomy, xyz, normals, indices, colors, mat});
+    }
+    for (const child of node.children || []) visit(child,m,anatomy);
+  }
+  for (const root of doc.scenes[doc.scene || 0].nodes) visit(root,local({}));
+  if (!parts.length) throw Error("No mesh found");
+  const scale = 2 / Math.max(...hi.map((v,i) => v-lo[i]));
+  for (const {xyz} of parts)
+    for (let i = 0; i < xyz.length; i++) xyz[i] = (xyz[i] - (hi[i%3]+lo[i%3])/2) * scale;
+  if (!parts.some(p => p.anatomy) || !parts.some(p => !p.anatomy)) throw Error("Expected both anatomy and device meshes");
+  return {parts, scale};
+}
+
+const vertex = `#version 300 es
+invariant gl_Position;
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec3 color;
+uniform mat3 turn;
+uniform vec3 center;
+uniform vec2 fit, pan;
+out vec3 point, surface, tint;
+void main() {
+  point = turn * (position - center);
+  surface = turn * normalize(normal);
+  tint = color;
+  gl_Position = vec4(point.xy * fit + pan, -0.4 * point.z, 1.0);
+}`;
+const fragment = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform vec3 base;
+uniform float metal, rough, opacity;
+uniform sampler2D depthMap;
+uniform vec2 fit;
+in vec3 point, surface, tint;
+out vec4 result;
+
+// Camera-space studio reflections. Broad light panels give the metal its satin finish.
+vec3 studio(vec3 r) {
+  float blur = rough * 0.38 + 0.015;
+  float horizon = smoothstep(-blur,blur,r.y + 0.16*r.x + 0.025);
+  vec3 env = mix(vec3(0.20,0.20,0.22),vec3(0.96,0.97,1.0),horizon);
+  env += vec3(1.28,1.18,1.04) * smoothstep(0.65-blur,0.94,dot(r,normalize(vec3(-0.7,0.65,0.35))));
+  env += vec3(1.35) * (1.0-smoothstep(0.04,0.12+blur,abs(r.x-0.63))) * smoothstep(-0.7,0.4,r.y);
+  env += vec3(0.60,0.66,0.78) * smoothstep(0.48,0.97,-r.z);
+  return env;
+}
+
+// Depth neighbors estimate short-range shadow at seams and contact edges.
+float visibility(vec3 n) {
+  vec2 viewport = vec2(textureSize(depthMap,0));
+  vec2 stepSize = 2.0 / (viewport * fit);
+  float phase = 6.283185 * fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00584))));
+  float sum = 0.0;
+  for (int i=0; i<16; ++i) {
+    float angle = phase + float(i)*2.39996;
+    float distanceXY = (float(i)+1.0)*0.006;
+    vec2 xy = floor(gl_FragCoord.xy + vec2(cos(angle),sin(angle))*distanceXY/stepSize) + 0.5;
+    float z = texture(depthMap,xy/viewport).r;
+    vec3 d = vec3((xy-gl_FragCoord.xy)*stepSize,(gl_FragCoord.z-z)*5.0);
+    float len = max(0.0001,length(d));
+    sum += max(0.0,dot(n,d)/len - 0.08) * (1.0-smoothstep(0.015,0.16,len));
+  }
+  return max(0.42,1.0-sum*0.092);
+}
+void main() {
+  vec3 n = normalize(surface), v = normalize(vec3(-point.xy*0.24,1.0));
+  if (n.z < 0.0) n = -n;
+  vec3 pigment = base * tint;
+  float key = max(0.0,dot(n,normalize(vec3(-0.57,0.78,0.75))));
+  float fill = max(0.0,dot(n,normalize(vec3(0.7,0.12,0.5))));
+  vec3 light = vec3(0.29 + 0.125*n.y) + vec3(0.66,0.63,0.59)*key + vec3(0.17,0.19,0.22)*fill;
+  vec3 f0 = mix(vec3(0.04),pigment,metal);
+  vec3 fresnel = f0 + (1.0-f0)*pow(1.0-clamp(dot(n,v),0.0,1.0),5.0);
+  vec3 spec = studio(reflect(-v,n)) * fresnel * (1.0-rough*0.48);
+  vec3 c = (pigment*(1.0-metal)*light + spec) * visibility(n);
+  c = min(c,vec3(0.80)) + 0.2*(1.0-exp(-5.0*max(c-0.80,vec3(0.0))));
+  result = vec4(pow(c,vec3(1.0/2.2))*opacity,opacity);
+}`;
+
+function program(fs) {
+  const p = gl.createProgram();
+  for (const [type,src] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fs]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s,src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p,s); gl.deleteShader(s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p));
+  const uniforms = {p};
+  for (const name of ["turn","center","fit","pan","base","metal","rough","opacity"]) uniforms[name] = gl.getUniformLocation(p,name);
+  return uniforms;
+}
+
+function viewer({parts,scale}) {
+  const studio = program(fragment), depth = program("#version 300 es\nvoid main(){}");
+  const fbo = gl.createFramebuffer(), texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D,texture);
+  for (const key of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D,key,gl.NEAREST);
+  for (const key of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D,key,gl.CLAMP_TO_EDGE);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,texture,0);
+  gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
+  gl.enable(gl.DEPTH_TEST);
+  gl.vertexAttrib3f(2,1,1,1);
+  const meshes = parts.map(({anatomy,xyz,normals,indices,colors,mat}) => {
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    for (const [location,values] of [xyz,normals,colors].entries()) {
+      if (!values) continue;
+      gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER,values,gl.STATIC_DRAW);
+      gl.vertexAttribPointer(location,values.length*3/xyz.length,gl.FLOAT,false,0,0);
+      gl.enableVertexAttribArray(location);
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.STATIC_DRAW);
+    return {vao,count:indices.length,anatomy,xyz,
+            color: mat.baseColorFactor?.slice(0,3) || (anatomy ? [.54,.29,.20] : [.93,.86,.75]),
+            metal: mat.metallicFactor ?? 0, rough: mat.roughnessFactor ?? (anatomy ? .83 : .42)};
+  });
+  const ear = meshes.filter(m => m.anatomy), device = meshes.filter(m => !m.anatomy);
+  const sets = {fit:meshes,ear,device};
+  // Hold the reference frame fixed while scrubbing opacity or comparing anatomy.
+  // Isolating the device recentres it without changing the model in millimetres.
+  function midpoint(set) {
+    const lo = [Infinity,Infinity,Infinity], hi = [-Infinity,-Infinity,-Infinity];
+    for (const {xyz} of set) {
+      for (let i=0; i<xyz.length; i+=3) for (let j=0; j<3; j++) {
+        lo[j] = Math.min(lo[j],xyz[i+j]); hi[j] = Math.max(hi[j],xyz[i+j]);
+      }
+    }
+    return hi.map((v,j)=>(v+lo[j])*.5);
+  }
+  const focus = {fit:midpoint(meshes),device:midpoint(device)};
+  let width=0, height=0, yaw=0, pitch=0, zoom=1, panX=0, panY=0, pending=0, transition=null;
+  let mode="fit", center=focus.fit, alpha=1;
+  const rad = Math.PI/180, presets = [[0,0],[38*rad,13*rad],[Math.PI,0]];
+  const redraw = () => { if (!pending) pending = requestAnimationFrame(draw); };
+  function setMode(next) {
+    if (mode==="device" || next==="device") { panX=panY=0; zoom=1; }
+    mode=next; center=mode==="device" ? focus.device : focus.fit;
+    modes.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.mode===mode)));
+    opacityControl.disabled=mode==="ear";
+    if (mode==="device" && alpha===0) setOpacity(100);
+    redraw();
+  }
+  function setOpacity(value) {
+    opacityControl.value=value;
+    byId("percent").textContent=value+"%";
+    opacityControl.setAttribute("aria-valuetext",value+" percent");
+    alpha=value/100;
+    redraw();
+  }
+  function measure(pixelsPerMm) {
+    const maxWidth = Math.min(100,canvas.clientWidth * .115);
+    const length = [100,50,20,10,5,2,1,.5,.2,.1].find(mm=>mm*pixelsPerMm<=maxWidth) || .1;
+    byId("length").textContent = length+" mm";
+    byId("scale").style.width = (length*pixelsPerMm)+"px";
+  }
+  function draw(now) {
+    pending = 0;
+    if (transition) {
+      const t = Math.min(1, Math.max(0,(now-transition.start)/380));
+      const f = t*t*(3-2*t), a = transition;
+      yaw = a.y+f*a.dy; pitch = a.p+f*a.dp; zoom = a.z+f*(1-a.z);
+      panX=a.x*(1-f); panY=a.b*(1-f);
+      if (t<1) redraw(); else transition = null;
+    }
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    const dpr = Math.min(devicePixelRatio || 1, 2.5, Math.sqrt(4500000/(w*h)));
+    if (width!==Math.round(w*dpr) || height!==Math.round(h*dpr)) {
+      width = canvas.width = Math.round(w*dpr); height = canvas.height = Math.round(h*dpr);
+      gl.viewport(0,0,width,height);
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.DEPTH_COMPONENT24,width,height,0,gl.DEPTH_COMPONENT,gl.UNSIGNED_INT,null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE) throw Error("Depth buffer unavailable");
+    }
+    const c=Math.cos(yaw), s=Math.sin(yaw), t=Math.cos(pitch), u=Math.sin(pitch);
+    const turn = [c,-s*u,s*t, 0,t,u, -s,-c*u,c*t];
+    // Orthographic projection. Compute tight screen bounds for the current pose.
+    let xExtent=.001, yExtent=.001;
+    for (const {xyz} of (mode==="device" ? device : meshes)) {
+      for (let i=0; i<xyz.length; i+=3) {
+        const x=xyz[i]-center[0], y=xyz[i+1]-center[1], z=xyz[i+2]-center[2];
+        xExtent = Math.max(xExtent,Math.abs(c*x-s*z));
+        yExtent = Math.max(yExtent,Math.abs(-s*u*x+t*y-c*u*z));
+      }
+    }
+    const size = Math.min(width/xExtent,height/yExtent)*.93*zoom;
+    measure(size*.5*scale*.001*w/width);
+
+    function pass(program,set,amount=1) {
+      gl.useProgram(program.p);
+      gl.uniformMatrix3fv(program.turn,false,turn);
+      gl.uniform3fv(program.center,center);
+      gl.uniform2f(program.fit,size/width,size/height);
+      gl.uniform2f(program.pan,2*panX/w,-2*panY/h);
+      for (const mesh of set) {
+        gl.bindVertexArray(mesh.vao);
+        if (program===studio) {
+          gl.uniform3fv(program.base,mesh.color);
+          gl.uniform1f(program.metal,mesh.metal);
+          gl.uniform1f(program.rough,mesh.rough);
+          gl.uniform1f(program.opacity,amount);
+        }
+        gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_INT,0);
+      }
+    }
+    function prepareLighting(set) {
+      gl.bindTexture(gl.TEXTURE_2D,null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      pass(depth,set);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    // Opaque scenes get a shared depth map, including contact shadows.
+    if (mode==="ear" || alpha===1) {
+      prepareLighting(sets[mode]);
+      pass(studio,sets[mode]);
+    } else {
+      // Draw ear independently, then composite only the nearest visible layer
+      // of the device. Do not accumulate alpha from hidden walls or parts.
+      if (mode==="fit") {
+        prepareLighting(ear);
+        pass(studio,ear);
+      }
+      if (alpha>0) {
+        prepareLighting(sets[mode]);
+        gl.colorMask(false,false,false,false);
+        pass(depth,device);
+        gl.colorMask(true,true,true,true);
+        gl.depthFunc(gl.LEQUAL);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+        pass(studio,device,alpha);
+        gl.disable(gl.BLEND);
+        gl.depthFunc(gl.LESS);
+      }
+    }
+    message.hidden = true;
+  }
+  function mark(i) { views.forEach((b,k) => b.setAttribute("aria-pressed",String(i===k))); }
+  function preset(i) {
+    // The contact side would otherwise be hidden behind the head scan.
+    if (i===2) { setMode("device"); setOpacity(100); }
+    const [y,p] = presets[i], delta = y-yaw;
+    transition = {y:yaw,p:pitch,z:zoom,x:panX,b:panY,dy:Math.atan2(Math.sin(delta),Math.cos(delta)),dp:p-pitch,start:performance.now()};
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) { yaw=y; pitch=p; zoom=1; panX=panY=0; transition=null; }
+    mark(i); redraw();
+  }
+  function orbit(dx,dy) {
+    transition=null; yaw-=dx; pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,pitch+dy));
+    mark(-1); redraw();
+  }
+  function magnify(delta, x=0, y=0) {
+    transition=null;
+    const next = Math.max(0.4,Math.min(4.0,zoom*delta));
+    panX=x+(panX-x)*next/zoom; panY=y+(panY-y)*next/zoom;
+    zoom=next; redraw();
+  }
+  function pan(dx,dy) {
+    transition=null; panX+=dx; panY+=dy; redraw();
+  }
+  const fingers = new Map();
+  function separation() {
+    const [a,b] = fingers.values();
+    return Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY));
+  }
+  canvas.onpointerdown = e => {
+    if (e.button!==0) return;
+    canvas.setPointerCapture(e.pointerId);
+    fingers.set(e.pointerId,e);
+  };
+  canvas.onpointermove = e => {
+    if (!fingers.has(e.pointerId)) return;
+    const prev=fingers.get(e.pointerId), d=fingers.size===2 ? separation() : 1;
+    fingers.set(e.pointerId,e);
+    const dx=e.clientX-prev.clientX, dy=e.clientY-prev.clientY;
+    if (fingers.size===2) {
+      const [a,b] = fingers.values(), r=canvas.getBoundingClientRect();
+      pan(dx/2,dy/2);
+      magnify(separation()/d,(a.clientX+b.clientX-r.width)/2-r.left,(a.clientY+b.clientY-r.height)/2-r.top);
+    } else if (fingers.size===1) {
+      if (e.shiftKey) pan(dx,dy); else orbit(dx*0.009,dy*0.009);
+    }
+  };
+  canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = e => fingers.delete(e.pointerId);
+  canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    magnify(Math.exp(-e.deltaY*(e.deltaMode===1 ? 0.045 : 0.0012)),e.offsetX-canvas.clientWidth/2,e.offsetY-canvas.clientHeight/2);
+  }, {passive:false});
+  canvas.onkeydown = e => {
+    const action = {ArrowLeft:()=>orbit(-0.15,0),ArrowRight:()=>orbit(0.15,0),
+      ArrowUp:()=>orbit(0,-0.15),ArrowDown:()=>orbit(0,0.15),
+      "+":()=>magnify(1.12),"=":()=>magnify(1.12),"-":()=>magnify(1/1.12),Home:()=>reset()}[e.key];
+    if (action) { e.preventDefault(); action(); }
+  };
+  function reset() {
+    setMode("fit"); setOpacity(100); preset(0);
+  }
+  views.forEach((button,i) => button.onclick = () => preset(i));
+  modes.forEach(button => button.onclick = () => {
+    transition=null;
+    setMode(button.dataset.mode);
+  });
+  opacityControl.oninput=()=>setOpacity(+opacityControl.value);
+  byId("in").onclick=()=>magnify(1.22);
+  byId("out").onclick=()=>magnify(1/1.22);
+  byId("reset").onclick=reset;
+  canvas.ondblclick=()=>preset(0);
+  new ResizeObserver(redraw).observe(canvas);
+  draw(performance.now());
+}
+try {
+  if (!gl) throw Error("WebGL 2 unavailable");
+  viewer(readModel());
+} catch (err) {
+  console.error(err);
+  message.textContent = gl ? "Could not load the embedded geometry." : "Open this preview in a browser with WebGL 2 enabled.";
+}
+</script>
+</body>
+</html>
